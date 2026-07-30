@@ -58,6 +58,11 @@
 	<string>KKS requires access to save photos to your library.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>KKS requires access to your camera to capture photos.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+		<string>fetch</string>
+	</array>
 	<key>RCTNewArchEnabled</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>

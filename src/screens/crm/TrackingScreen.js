@@ -90,7 +90,29 @@ const TrackingScreen = ({ navigation }) => {
       return;
     }
 
-    navigation.navigate('LiveTrackingMapScreen', { employee });
+    navigation.navigate('LiveTrackingMapScreen', {
+      employee,
+      employees: employees.length > 0 ? employees : [employee],
+    });
+  };
+
+  const handleViewAllOnMap = () => {
+    const validEmployees = (employees.length > 0 ? employees : filteredEmployees).filter(
+      emp => emp.latitude && emp.longitude,
+    );
+
+    if (validEmployees.length === 0) {
+      Toast.show({
+        type: 'error',
+        text1: 'No GPS Data',
+        text2: 'No active employees with GPS coordinates found.',
+      });
+      return;
+    }
+
+    navigation.navigate('LiveTrackingMapScreen', {
+      employees: validEmployees,
+    });
   };
 
   const getInitials = name => {
@@ -301,6 +323,26 @@ const TrackingScreen = ({ navigation }) => {
             </TouchableOpacity>
           )}
         </View>
+
+        {/* View All Employees on Map Button */}
+        <TouchableOpacity
+          style={[
+            styles.viewAllMapBtn,
+            { backgroundColor: theme.colors.primary },
+          ]}
+          onPress={handleViewAllOnMap}
+          activeOpacity={0.8}
+        >
+          <Icon
+            name="map"
+            size={18}
+            color="#FFFFFF"
+            style={{ marginRight: 8 }}
+          />
+          <Text style={styles.viewAllMapBtnText}>
+            View All Employees on Map
+          </Text>
+        </TouchableOpacity>
       </View>
 
       {/* Employee list */}
@@ -361,6 +403,24 @@ const styles = StyleSheet.create({
   searchContainer: {
     padding: 12,
     borderBottomWidth: 1,
+  },
+  viewAllMapBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: 42,
+    borderRadius: 12,
+    marginTop: 10,
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+  },
+  viewAllMapBtnText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: 'bold',
   },
   searchInputWrapper: {
     flexDirection: 'row',

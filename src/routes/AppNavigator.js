@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { Platform, PermissionsAndroid } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useSelector, useDispatch } from 'react-redux';
@@ -7,6 +8,47 @@ import { selectIsAuthenticated, restoreSession, selectCurrentUser } from '@store
 import Geolocation from 'react-native-geolocation-service';
 import { useGetLiveTrackingMutation, useUpdateLiveTrackingMutation } from '@api/portalApi';
 import { getDistance } from 'geolib';
+
+const requestLocationPermission = async () => {
+  try {
+    if (Platform.OS === 'ios') {
+      await Geolocation.requestAuthorization('always');
+      return true;
+    }
+
+    if (Platform.OS === 'android') {
+      const granted = await PermissionsAndroid.requestMultiple([
+        PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+        PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
+      ]);
+
+      const fineGranted =
+        granted[PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION] ===
+        PermissionsAndroid.RESULTS.GRANTED;
+
+      if (fineGranted && Platform.Version >= 29) {
+        try {
+          await PermissionsAndroid.request(
+            PermissionsAndroid.PERMISSIONS.ACCESS_BACKGROUND_LOCATION,
+            {
+              title: 'Background Location Permission',
+              message:
+                'KKS requires background location access to track location while driving or when screen is locked.',
+              buttonPositive: 'OK',
+            },
+          );
+        } catch (bgErr) {
+          console.log('Android BG Location Permission error:', bgErr);
+        }
+      }
+
+      return fineGranted;
+    }
+  } catch (err) {
+    console.log('Error requesting location permission:', err);
+    return false;
+  }
+};
 
 import LoginScreen from '@screens/auth/LoginScreen';
 import MainScreen from '@screens/MainScreen';
@@ -103,98 +145,140 @@ const AppNavigator = () => {
       return;
     }
 
+    // Request location permission on startup
+    const initTracking = async () => {
+      await requestLocationPermission();
+      checkAndStartTracking();
+    };
+
     const checkAndStartTracking = async () => {
-      // If we already started tracking, skip
       if (intervalId) return;
+
+      const userEmpCode = user.emp_code || user.user_id || user.id || '';
+      if (!userEmpCode) return;
 
       try {
         const todayStr = new Date().toISOString().split('T')[0];
-        const userEmpCode = user.emp_code || user.user_id || user.id;
 
         const res = await getLiveTracking({
-          emp_code: userEmpCode,
+          emp_code: '',
           date: todayStr,
         }).unwrap();
 
         if (res && res.status === 'true' && Array.isArray(res.data)) {
           const selfRecord = res.data.find(
-            emp => emp.EmployeeCode === user.emp_code || 
-                   emp.EmployeeCode === user.user_id || 
-                   emp.EmployeeCode === user.id
+            emp =>
+              String(emp.EmployeeCode) === String(user.emp_code) ||
+              String(emp.EmployeeCode) === String(user.user_id) ||
+              String(emp.EmployeeCode) === String(user.id) ||
+              String(emp.id) === String(user.id),
           );
 
           if (selfRecord) {
             selfId = selfRecord.id;
-            selfEmpCode = selfRecord.EmployeeCode;
-            console.log('[Live Tracking Background] Found self ID:', selfId, 'EmpCode:', selfEmpCode);
-            
-            // Stop checking since we found it
-            if (fetchSelfIntervalId) {
-              clearInterval(fetchSelfIntervalId);
-              fetchSelfIntervalId = null;
-            }
-
-            // Start posting location every 5 seconds
-            intervalId = setInterval(() => {
-              Geolocation.getCurrentPosition(
-                async position => {
-                  const { latitude, longitude } = position.coords;
-                  const now = new Date();
-                  const dateStr = now.toISOString().split('T')[0];
-                  const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
-
-                  let addressName = lastAddress;
-                  let shouldFetchAddress = true;
-
-                  if (lastCoords) {
-                    try {
-                      const distance = getDistance(
-                        { latitude: lastCoords.latitude, longitude: lastCoords.longitude },
-                        { latitude, longitude }
-                      );
-                      if (distance < 15 && lastAddress !== 'Unknown Location') {
-                        shouldFetchAddress = false;
-                      }
-                    } catch (e) {
-                      console.log('Error calculating distance:', e);
-                    }
-                  }
-
-                  if (shouldFetchAddress) {
-                    addressName = await getAddressFromCoords(latitude, longitude);
-                    lastAddress = addressName;
-                    lastCoords = { latitude, longitude };
-                  }
-
-                  try {
-                    await updateLiveTracking({
-                      id: selfId,
-                      EmployeeCode: selfEmpCode,
-                      ActivityDate: dateStr,
-                      ActivityTime: timeStr,
-                      current_location: addressName,
-                      latitude: latitude.toString(),
-                      longitude: longitude.toString(),
-                    }).unwrap();
-                  } catch (err) {
-                    console.log('[Live Tracking Background Update Error]', err);
-                  }
-                },
-                error => {
-                  console.log('[Live Tracking Background Geolocation Error]', error);
-                },
-                { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
-              );
-            }, 5000);
+            selfEmpCode = selfRecord.EmployeeCode || userEmpCode;
           }
         }
       } catch (err) {
         console.log('[Live Tracking Background Fetch Self Error]', err);
       }
+
+      selfEmpCode = selfEmpCode || userEmpCode;
+      selfId = selfId || '';
+
+      if (fetchSelfIntervalId) {
+        clearInterval(fetchSelfIntervalId);
+        fetchSelfIntervalId = null;
+      }
+
+      console.log('[Live Tracking Background Loop Started] Code:', selfEmpCode, 'ID:', selfId);
+
+      const locationOptions = {
+        enableHighAccuracy: true,
+        timeout: 15000,
+        maximumAge: 0,
+        distanceFilter: 0,
+        interval: 5000,
+        fastestInterval: 3000,
+        showsBackgroundLocationIndicator: true,
+        allowsBackgroundLocationUpdates: true,
+      };
+
+      const postCurrentLocation = async (position) => {
+        const { latitude, longitude } = position.coords;
+        const now = new Date();
+        const dateStr = now.toISOString().split('T')[0];
+        const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+
+        let addressName = lastAddress;
+        let shouldFetchAddress = true;
+
+        if (lastCoords) {
+          try {
+            const distance = getDistance(
+              { latitude: lastCoords.latitude, longitude: lastCoords.longitude },
+              { latitude, longitude },
+            );
+            if (distance < 15 && lastAddress !== 'Unknown Location') {
+              shouldFetchAddress = false;
+            }
+          } catch (e) {
+            console.log('Error calculating distance:', e);
+          }
+        }
+
+        if (shouldFetchAddress) {
+          addressName = await getAddressFromCoords(latitude, longitude);
+          lastAddress = addressName;
+          lastCoords = { latitude, longitude };
+        }
+
+        try {
+          const updateRes = await updateLiveTracking({
+            id: selfId,
+            EmployeeCode: selfEmpCode,
+            code: selfEmpCode,
+            emp_code: selfEmpCode,
+            ActivityDate: dateStr,
+            ActivityTime: timeStr,
+            current_location: addressName,
+            latitude: latitude.toString(),
+            longitude: longitude.toString(),
+          }).unwrap();
+
+          if (updateRes && updateRes.id) {
+            selfId = updateRes.id;
+          }
+        } catch (err) {
+          console.log('[Live Tracking Background Update Error]', err);
+        }
+      };
+
+      // Watch position continuously in background
+      try {
+        Geolocation.watchPosition(
+          postCurrentLocation,
+          error => console.log('[Live Tracking Watch Error]', error),
+          locationOptions,
+        );
+      } catch (e) {
+        console.log('[Live Tracking watchPosition Error]', e);
+      }
+
+      // Backup interval every 5 seconds
+      intervalId = setInterval(() => {
+        Geolocation.getCurrentPosition(
+          postCurrentLocation,
+          error => {
+            console.log('[Live Tracking Background Geolocation Error]', error);
+          },
+          locationOptions,
+        );
+      }, 5000);
     };
 
     // Check immediately, and then every 30 seconds until we find ourselves
-    checkAndStartTracking();
+    initTracking();
     fetchSelfIntervalId = setInterval(checkAndStartTracking, 30000);
 
     return () => {
@@ -416,11 +500,15 @@ const AppNavigator = () => {
             <Stack.Screen name="ExpenseClaim" component={ExpenseClaimScreen} />
             <Stack.Screen name="HCMDVRInquiry" component={FinanceScreen} />
             <Stack.Screen name="HCMLocalPurchase" component={FinanceScreen} />
-            <Stack.Screen name="TrackingScreen" component={TrackingScreen} />
+            <Stack.Screen
+              name="TrackingScreen"
+              component={TrackingScreen}
+              options={{ title: 'Live Tracking' }}
+            />
             <Stack.Screen
               name="LiveTrackingMapScreen"
               component={LiveTrackingMapScreen}
-              options={{ headerShown: false }}
+              options={{ title: 'Live Tracking Map' }}
             />
 
             <Stack.Screen

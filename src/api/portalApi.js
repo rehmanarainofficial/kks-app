@@ -243,8 +243,8 @@ export const portalApi = baseApi.injectEndpoints({
     getLiveTracking: builder.mutation({
       query: body => {
         const formData = new FormData();
-        formData.append('emp_code', body.emp_code);
-        formData.append('date', body.date);
+        formData.append('emp_code', body && body.emp_code !== undefined ? body.emp_code : '');
+        formData.append('date', (body && body.date) || new Date().toISOString().split('T')[0]);
         formData.append('company', 'KKS');
         return {
           url: 'portal/get_live_tracking.php',
@@ -259,13 +259,17 @@ export const portalApi = baseApi.injectEndpoints({
     updateLiveTracking: builder.mutation({
       query: body => {
         const formData = new FormData();
-        formData.append('id', body.id);
-        formData.append('code', body.EmployeeCode);
-        formData.append('ActivityDate', body.ActivityDate);
-        formData.append('ActivityTime', body.ActivityTime);
+        const empCode = body.EmployeeCode || body.code || body.emp_code || '';
+        const idVal = body.id !== undefined && body.id !== null ? body.id : '';
+        formData.append('id', idVal);
+        formData.append('code', empCode);
+        formData.append('emp_code', empCode);
+        formData.append('EmployeeCode', empCode);
+        formData.append('ActivityDate', body.ActivityDate || new Date().toISOString().split('T')[0]);
+        formData.append('ActivityTime', body.ActivityTime || new Date().toLocaleTimeString());
         formData.append('current_location', body.current_location || '');
-        formData.append('latitude', body.latitude);
-        formData.append('longitude', body.longitude);
+        formData.append('latitude', String(body.latitude || ''));
+        formData.append('longitude', String(body.longitude || ''));
         formData.append('company', 'KKS');
         return {
           url: 'portal/update_live_tracking_post.php',

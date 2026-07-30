@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>KKS</string>
+	<string>KKS ERP</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -47,7 +47,17 @@
 		</dict>
 	</dict>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string/>
+	<string>KKS requires location access to display nearby features and services.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>KKS requires location access to display nearby features and services.</string>
+	<key>NSLocationAlwaysUsageDescription</key>
+	<string>KKS requires location access to display nearby features and services.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>KKS requires access to your photo library to select and upload images.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>KKS requires access to save photos to your library.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>KKS requires access to your camera to capture photos.</string>
 	<key>RCTNewArchEnabled</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>

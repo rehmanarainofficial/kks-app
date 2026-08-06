@@ -1,7 +1,6 @@
 import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
 import { API_BASE_URL } from '@env';
 
-// Helpers for React Native and browser FormData manipulation
 const getFormDataValue = (formData, key) => {
   if (!formData) return undefined;
   if (typeof formData.get === 'function') {

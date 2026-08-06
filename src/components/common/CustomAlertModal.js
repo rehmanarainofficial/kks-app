@@ -3,30 +3,102 @@ import { Modal, View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { useTheme } from '@config/useTheme';
 
-const CustomAlertModal = ({ visible, title, message, onClose, isError = true }) => {
+const CustomAlertModal = ({
+  visible,
+  title,
+  message,
+  onClose,
+  isError = true,
+  confirmText = 'OK',
+  onConfirm,
+  cancelText,
+  onCancel,
+  showCancel = false,
+  iconName,
+}) => {
   const { theme } = useTheme();
 
+  const handleConfirm = () => {
+    if (onConfirm) {
+      onConfirm();
+    } else if (onClose) {
+      onClose();
+    }
+  };
+
+  const handleCancel = () => {
+    if (onCancel) {
+      onCancel();
+    } else if (onClose) {
+      onClose();
+    }
+  };
+
+  const resolvedIcon =
+    iconName || (isError ? 'alert-circle' : 'information-circle');
+  const iconBgColor = isError
+    ? theme.colors.error + '20'
+    : theme.colors.primary + '20';
+  const iconColor = isError ? theme.colors.error : theme.colors.primary;
+
   return (
-    <Modal transparent visible={visible} animationType="fade" onRequestClose={onClose}>
+    <Modal
+      transparent
+      visible={visible}
+      animationType="fade"
+      onRequestClose={onClose}
+    >
       <View style={styles.overlay}>
-        <View style={[styles.modalContainer, { backgroundColor: theme.colors.surface }]}>
-          <View style={[styles.iconContainer, { backgroundColor: isError ? theme.colors.error + '20' : theme.colors.primary + '20' }]}>
-            <Icon 
-              name={isError ? "alert-circle" : "information-circle"} 
-              size={40} 
-              color={isError ? theme.colors.error : theme.colors.primary} 
-            />
-          </View>
-          
-          <Text style={[styles.title, { color: theme.colors.text }]}>{title || 'Notice'}</Text>
-          <Text style={[styles.message, { color: theme.colors.textSecondary }]}>{message}</Text>
-          
-          <TouchableOpacity 
-            style={[styles.button, { backgroundColor: theme.colors.primary }]} 
-            onPress={onClose}
+        <View
+          style={[
+            styles.modalContainer,
+            { backgroundColor: theme.colors.surface },
+          ]}
+        >
+          <View
+            style={[styles.iconContainer, { backgroundColor: iconBgColor }]}
           >
-            <Text style={styles.buttonText}>OK</Text>
-          </TouchableOpacity>
+            <Icon name={resolvedIcon} size={40} color={iconColor} />
+          </View>
+
+          <Text style={[styles.title, { color: theme.colors.text }]}>
+            {title || 'Notice'}
+          </Text>
+          <Text style={[styles.message, { color: theme.colors.textSecondary }]}>
+            {message}
+          </Text>
+
+          <View style={styles.buttonRow}>
+            {showCancel && (
+              <TouchableOpacity
+                style={[
+                  styles.button,
+                  styles.cancelButton,
+                  { borderColor: theme.colors.border },
+                ]}
+                onPress={handleCancel}
+              >
+                <Text
+                  style={[
+                    styles.buttonText,
+                    { color: theme.colors.textSecondary },
+                  ]}
+                >
+                  {cancelText || 'Cancel'}
+                </Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity
+              style={[
+                styles.button,
+                showCancel ? styles.flexButton : styles.fullButton,
+                { backgroundColor: theme.colors.primary },
+              ]}
+              onPress={handleConfirm}
+            >
+              <Text style={styles.buttonText}>{confirmText}</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </View>
     </Modal>
@@ -41,7 +113,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   modalContainer: {
-    width: '80%',
+    width: '82%',
     borderRadius: 16,
     padding: 24,
     alignItems: 'center',
@@ -52,9 +124,9 @@ const styles = StyleSheet.create({
     shadowRadius: 3.84,
   },
   iconContainer: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
+    width: 64,
+    height: 64,
+    borderRadius: 32,
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 16,
@@ -71,17 +143,35 @@ const styles = StyleSheet.create({
     marginBottom: 24,
     lineHeight: 20,
   },
-  button: {
+  buttonRow: {
+    flexDirection: 'row',
     width: '100%',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  button: {
     paddingVertical: 12,
-    borderRadius: 8,
+    borderRadius: 10,
     alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fullButton: {
+    width: '100%',
+  },
+  flexButton: {
+    flex: 1,
+  },
+  cancelButton: {
+    flex: 1,
+    borderWidth: 1,
+    backgroundColor: 'transparent',
   },
   buttonText: {
     color: '#FFFFFF',
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '600',
   },
 });
 
 export default CustomAlertModal;
+

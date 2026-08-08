@@ -5,7 +5,6 @@ import {
   StyleSheet,
   TouchableOpacity,
   FlatList,
-  Dimensions,
   Platform,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
@@ -18,7 +17,6 @@ import {
 } from '@api/dashboardApi';
 import { LoadingSpinner, DimensionDropdown } from '@components/common';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 const TAB_CATEGORY = 'category';
 const TAB_LOCATION = 'location';
@@ -53,6 +51,7 @@ const InventoryValuationScreen = ({ navigation, route }) => {
       if (response.status_cate_wise_valutions === 'true') {
         setCategoryData(response.data_cate_wise_valutions || []);
         setCategoryFetched(true);
+        console.log('Category Data:', response.data_cate_wise_valutions);
       }
     } catch (error) {
       console.log('Category fetch error:', error);
@@ -89,7 +88,6 @@ const InventoryValuationScreen = ({ navigation, route }) => {
 
   useEffect(() => {
     navigation.setOptions({ title: 'Inventory Valuation' });
-    // Fetch category data on mount (default tab)
     fetchCategoryData();
   }, [navigation, fetchCategoryData]);
 
@@ -171,7 +169,14 @@ const InventoryValuationScreen = ({ navigation, route }) => {
             >
               {name}
             </Text>
-
+            {!!item.category && (
+              <Text
+                style={[s.itemCategory, { color: theme.colors.textSecondary }]}
+                numberOfLines={1}
+              >
+                {item.category}
+              </Text>
+            )}
           </View>
         </View>
         <View style={s.cardRight}>
@@ -451,9 +456,10 @@ const getStyles = theme =>
       fontSize: 14,
       fontWeight: '700',
     },
-    itemCode: {
+    itemCategory: {
       fontSize: 12,
       fontWeight: '500',
+      color: theme.colors.textSecondary,
       marginTop: 2,
     },
     cardRight: {

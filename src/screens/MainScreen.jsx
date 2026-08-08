@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -8,11 +8,13 @@ import {
   Dimensions,
   Platform,
   Switch,
+  PermissionsAndroid,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useDispatch, useSelector } from 'react-redux';
 import Icon from 'react-native-vector-icons/Ionicons';
-import { ThemeDropdown } from '@components/common';
+import Geolocation from 'react-native-geolocation-service';
+import { ThemeDropdown, CustomAlertModal } from '@components/common';
 import { logout, selectCurrentUser } from '@store/slices/authSlice';
 import { useTheme } from '@config/useTheme';
 import { useToggleErpStatusMutation } from '@api/baseApi';
@@ -33,6 +35,64 @@ const MainScreen = ({ navigation }) => {
   const [systemEnabled, setSystemEnabled] = useState(true);
   const [selectedMenuCompany, setSelectedMenuCompany] = useState(null);
   const [showMenu, setShowMenu] = useState(false);
+  const [locationModalVisible, setLocationModalVisible] = useState(false);
+
+  const userRoleId =
+    user?.role_id !== undefined && user?.role_id !== null
+      ? String(user.role_id)
+      : '';
+  const isToggleAllowed = userRoleId === '26' || userRoleId === '2';
+
+  useEffect(() => {
+    checkLocationPermissionOnStartup();
+  }, []);
+
+  const checkLocationPermissionOnStartup = async () => {
+    try {
+      if (Platform.OS === 'android') {
+        const hasFineLocation = await PermissionsAndroid.check(
+          PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+        );
+        if (!hasFineLocation) {
+          setLocationModalVisible(true);
+        }
+      } else if (Platform.OS === 'ios') {
+        setLocationModalVisible(true);
+      }
+    } catch (error) {
+      console.log('Error checking startup location permission:', error);
+    }
+  };
+
+  const handleEnableLocation = async () => {
+    setLocationModalVisible(false);
+    try {
+      if (Platform.OS === 'android') {
+        const granted = await PermissionsAndroid.requestMultiple([
+          PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+          PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
+        ]);
+
+        const fineGranted =
+          granted[PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION] ===
+          PermissionsAndroid.RESULTS.GRANTED;
+
+        if (fineGranted && Platform.Version >= 29) {
+          try {
+            await PermissionsAndroid.request(
+              PermissionsAndroid.PERMISSIONS.ACCESS_BACKGROUND_LOCATION,
+            );
+          } catch (bgErr) {
+            console.log('Android BG Location Permission error:', bgErr);
+          }
+        }
+      } else if (Platform.OS === 'ios') {
+        await Geolocation.requestAuthorization('always');
+      }
+    } catch (err) {
+      console.log('Location permission request error:', err);
+    }
+  };
 
   const orderActions = [
     {
@@ -280,23 +340,25 @@ const MainScreen = ({ navigation }) => {
               </View>
 
               {/* Menu Toggle Switch */}
-              <Switch
-                value={showMenu}
-                onValueChange={setShowMenu}
-                trackColor={{
-                  false: 'rgba(255, 255, 255, 0.3)',
-                  true: theme.colors.secondary || '#FFFFFF',
-                }}
-                thumbColor={showMenu ? '#FFFFFF' : '#f4f3f4'}
-                ios_backgroundColor="rgba(255, 255, 255, 0.2)"
-                style={{
-                  marginLeft: 8,
-                  transform:
-                    Platform.OS === 'ios'
-                      ? [{ scaleX: 0.8 }, { scaleY: 0.8 }]
-                      : [{ scaleX: 0.9 }, { scaleY: 0.9 }],
-                }}
-              />
+              {isToggleAllowed && (
+                <Switch
+                  value={showMenu}
+                  onValueChange={setShowMenu}
+                  trackColor={{
+                    false: 'rgba(255, 255, 255, 0.3)',
+                    true: theme.colors.secondary || '#FFFFFF',
+                  }}
+                  thumbColor={showMenu ? '#FFFFFF' : '#f4f3f4'}
+                  ios_backgroundColor="rgba(255, 255, 255, 0.2)"
+                  style={{
+                    marginLeft: 8,
+                    transform:
+                      Platform.OS === 'ios'
+                        ? [{ scaleX: 0.8 }, { scaleY: 0.8 }]
+                        : [{ scaleX: 0.9 }, { scaleY: 0.9 }],
+                  }}
+                />
+              )}
 
               {/* Logout */}
               <TouchableOpacity
@@ -385,6 +447,21 @@ const MainScreen = ({ navigation }) => {
           </>
         )}
       </ScrollView>
+
+      {/* Location Custom Alert Modal on Startup */}
+      <CustomAlertModal
+        visible={locationModalVisible}
+        title="Location Access Required"
+        message="KKS app requires location permission for live tracking and attendance services when using the application."
+        isError={false}
+        iconName="location-sharp"
+        showCancel={true}
+        cancelText="Later"
+        confirmText="Allow Location"
+        onConfirm={handleEnableLocation}
+        onCancel={() => setLocationModalVisible(false)}
+        onClose={() => setLocationModalVisible(false)}
+      />
     </View>
   );
 };

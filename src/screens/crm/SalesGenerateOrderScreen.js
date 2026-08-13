@@ -1,4 +1,4 @@
-import React, { useMemo, useLayoutEffect } from 'react';
+import React, { useMemo, useLayoutEffect, useState, useEffect } from 'react';
 import { useNavigation } from '@react-navigation/native';
 import {
   View,
@@ -13,12 +13,12 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/Ionicons';
 import Toast from 'react-native-toast-message';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '@config/useTheme';
-import {
-  useGetDebtorsMasterQuery,
-} from '@api/portalApi';
+import { useGetDebtorsMasterQuery } from '@api/portalApi';
 import { useSelector } from 'react-redux';
 import { selectCurrentUser } from '@store/slices/authSlice';
+import syncManager from '../../services/OfflineSyncManager';
 
 const CustomerCard = ({ item, theme }) => {
   const styles = getCardStyles(theme);
@@ -45,6 +45,11 @@ const CustomerCard = ({ item, theme }) => {
         <Text style={styles.headerTitle} numberOfLines={2}>
           {displayName}
         </Text>
+        {item.isOfflinePending && (
+          <View style={styles.offlineBadge}>
+            <Text style={styles.offlineBadgeText}>OFFLINE</Text>
+          </View>
+        )}
       </View>
 
       {/* Body */}
@@ -145,7 +150,8 @@ const CustomerCard = ({ item, theme }) => {
 const SalesGenerateOrderScreen = ({ navigation }) => {
   const { theme } = useTheme();
   const user = useSelector(selectCurrentUser);
-  const [searchQuery, setSearchQuery] = React.useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [cachedCustomers, setCachedCustomers] = useState([]);
   const styles = getCardStyles(theme);
 
   // Set Top Header Right '+' Button to Add Customer
@@ -163,37 +169,90 @@ const SalesGenerateOrderScreen = ({ navigation }) => {
     });
   }, [navigation]);
 
+  // Load offline cached debtors master immediately on mount
+  useEffect(() => {
+    loadOfflineCache();
+  }, []);
+
+  const loadOfflineCache = async () => {
+    try {
+      const stored = await AsyncStorage.getItem('@kks_offline_debtors_master');
+      const offlinePending = await syncManager.getOfflineCustomers();
+      let list = stored ? JSON.parse(stored) : [];
+      if (offlinePending && offlinePending.length > 0) {
+        list = [...offlinePending, ...list];
+      }
+      if (list.length > 0) {
+        setCachedCustomers(list);
+      }
+    } catch (e) {
+      console.log('Error loading offline debtors master cache:', e);
+    }
+  };
+
   const { data, isLoading, isFetching, refetch, error } =
     useGetDebtorsMasterQuery(
       {
-        company: user?.company_user_code,
-        user_id: user?.company_user_id,
+        company: user?.company_user_code || 'KDN',
+        user_id: user?.company_user_id || user?.id || '71',
       },
-      { skip: !user?.company_user_code || !user?.company_user_id },
+      { skip: !user },
     );
+
+  // Update local cache and state when fresh API data arrives
+  useEffect(() => {
+    if (data) {
+      syncApiDataToCache(data);
+    }
+  }, [data]);
+
+  const syncApiDataToCache = async rawApiData => {
+    try {
+      let dataArray = [];
+      let parsed = rawApiData;
+      if (typeof rawApiData === 'string') {
+        try {
+          const match = rawApiData.match(/(\{|\[)[\s\S]*(\}|\])/);
+          parsed = match ? JSON.parse(match[0]) : JSON.parse(rawApiData);
+        } catch (e) {}
+      }
+      if (parsed && Array.isArray(parsed.data)) {
+        dataArray = parsed.data;
+      } else if (Array.isArray(parsed)) {
+        dataArray = parsed;
+      }
+
+      if (dataArray.length > 0) {
+        await AsyncStorage.setItem(
+          '@kks_offline_debtors_master',
+          JSON.stringify(dataArray),
+        );
+        const offlinePending = await syncManager.getOfflineCustomers();
+        const combined = [...offlinePending, ...dataArray];
+        setCachedCustomers(combined);
+      }
+    } catch (e) {
+      console.log('Error caching debtors master:', e);
+    }
+  };
 
   const customerCards = useMemo(() => {
     try {
-      let dataArray = [];
+      let dataArray = cachedCustomers;
 
-      let parsedData = data;
-      if (typeof data === 'string') {
-        try {
-          const match = data.match(/(\{|\[)[\s\S]*(\}|\])/);
-          if (match) {
-            parsedData = JSON.parse(match[0]);
-          } else {
-            parsedData = JSON.parse(data);
-          }
-        } catch (e) {
-          console.log('JSON Parse Error:', e);
+      if (dataArray.length === 0 && data) {
+        let parsedData = data;
+        if (typeof data === 'string') {
+          try {
+            const match = data.match(/(\{|\[)[\s\S]*(\}|\])/);
+            parsedData = match ? JSON.parse(match[0]) : JSON.parse(data);
+          } catch (e) {}
         }
-      }
-
-      if (parsedData && Array.isArray(parsedData.data)) {
-        dataArray = parsedData.data;
-      } else if (Array.isArray(parsedData)) {
-        dataArray = parsedData;
+        if (parsedData && Array.isArray(parsedData.data)) {
+          dataArray = parsedData.data;
+        } else if (Array.isArray(parsedData)) {
+          dataArray = parsedData;
+        }
       }
 
       if (dataArray.length > 0) {
@@ -201,30 +260,36 @@ const SalesGenerateOrderScreen = ({ navigation }) => {
 
         return dataArray.filter(customer => {
           const query = searchQuery.toLowerCase();
-          const matchesName = (customer.name || '').toLowerCase().includes(query);
-          const matchesCity = (customer.city || '').toLowerCase().includes(query);
-          
+          const matchesName = (customer.name || '')
+            .toLowerCase()
+            .includes(query);
+          const matchesCity = (customer.city || '')
+            .toLowerCase()
+            .includes(query);
+
           return matchesName || matchesCity;
         });
       }
     } catch (e) {
-      console.log('Error parsing data:', e);
+      console.log('Error filtering data:', e);
     }
     return [];
-  }, [data, searchQuery]);
+  }, [cachedCustomers, data, searchQuery]);
+
+  const showLoading = isLoading && cachedCustomers.length === 0;
 
   return (
     <SafeAreaView
       style={{ flex: 1, backgroundColor: theme.colors.background }}
       edges={['bottom', 'left', 'right']}
     >
-      {isLoading ? (
+      {showLoading ? (
         <View
           style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}
         >
           <ActivityIndicator size="large" color={theme.colors.primary} />
         </View>
-      ) : error ? (
+      ) : error && cachedCustomers.length === 0 ? (
         <View
           style={{
             flex: 1,
@@ -271,7 +336,7 @@ const SalesGenerateOrderScreen = ({ navigation }) => {
 
           <FlatList
             data={customerCards}
-            keyExtractor={(item, index) => (item.debtor_no || index) + '-' + index}
+            keyExtractor={(item, index) => (item.debtor_no || item.id || index) + '-' + index}
             renderItem={({ item }) => <CustomerCard item={item} theme={theme} />}
             contentContainerStyle={{ padding: 16, gap: 16 }}
             showsVerticalScrollIndicator={false}
@@ -332,6 +397,18 @@ const getCardStyles = theme =>
       fontWeight: '700',
       flex: 1,
       lineHeight: 22,
+    },
+    offlineBadge: {
+      backgroundColor: '#f59e0b',
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: 6,
+      marginLeft: 8,
+    },
+    offlineBadgeText: {
+      color: '#FFFFFF',
+      fontSize: 10,
+      fontWeight: '800',
     },
     body: {
       flexDirection: 'row',

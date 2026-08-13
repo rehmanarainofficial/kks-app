@@ -1,17 +1,7 @@
 import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
 import { API_BASE_URL } from '@env';
 
-const getFormDataValue = (formData, key) => {
-  if (!formData) return undefined;
-  if (typeof formData.get === 'function') {
-    return formData.get(key);
-  }
-  if (Array.isArray(formData._parts)) {
-    const part = formData._parts.find(p => p[0] === key);
-    return part ? part[1] : undefined;
-  }
-  return undefined;
-};
+
 
 const hasFormDataValue = (formData, key) => {
   if (!formData) return false;
@@ -45,114 +35,50 @@ export const baseApi = createApi({
   baseQuery: async (args, api, extraOptions) => {
     const baseUrl = API_BASE_URL;
 
-    // Force company and company_user_code parameters to be 'KKS', unless they are 'CRM'
     if (args && typeof args === 'object') {
       const isFormData = args.body && (Array.isArray(args.body._parts) || typeof args.body.append === 'function');
-      // 1. If body is FormData
       if (isFormData) {
         if (hasFormDataValue(args.body, 'company')) {
-          const comp = getFormDataValue(args.body, 'company');
-          if (comp && comp.toString().toUpperCase() !== 'CRM') {
-            setFormDataValue(args.body, 'company', 'KKS');
-          }
+          setFormDataValue(args.body, 'company', 'KDN');
         }
         if (hasFormDataValue(args.body, 'company_user_code')) {
-          const compCode = getFormDataValue(args.body, 'company_user_code');
-          if (compCode && compCode.toString().toUpperCase() !== 'CRM') {
-            setFormDataValue(args.body, 'company_user_code', 'KKS');
-          }
+          setFormDataValue(args.body, 'company_user_code', 'KDN');
         }
-      } 
-      // 2. If body is a plain object
-      else if (args.body && typeof args.body === 'object') {
+      } else if (args.body && typeof args.body === 'object') {
         if ('company' in args.body) {
-          const comp = args.body.company;
-          if (comp && comp.toString().toUpperCase() !== 'CRM') {
-            args.body.company = 'KKS';
-          }
+          args.body.company = 'KDN';
         }
         if ('company_user_code' in args.body) {
-          const compCode = args.body.company_user_code;
-          if (compCode && compCode.toString().toUpperCase() !== 'CRM') {
-            args.body.company_user_code = 'KKS';
-          }
+          args.body.company_user_code = 'KDN';
         }
       }
 
-      // 3. If params is a query parameter object
       if (args.params && typeof args.params === 'object') {
         if ('company' in args.params) {
-          const comp = args.params.company;
-          if (comp && comp.toString().toUpperCase() !== 'CRM') {
-            args.params.company = 'KKS';
-          }
+          args.params.company = 'KDN';
         }
         if ('company_user_code' in args.params) {
-          const compCode = args.params.company_user_code;
-          if (compCode && compCode.toString().toUpperCase() !== 'CRM') {
-            args.params.company_user_code = 'KKS';
-          }
+          args.params.company_user_code = 'KDN';
         }
       }
-    }
-
-    // Log the request details for debugging
-    if (args && typeof args === 'object') {
-      console.log('==================================================');
-      console.log(`[API REQUEST] URL: ${args.url}`);
-      console.log(`[API REQUEST] Method: ${args.method || 'GET'}`);
-      
-      // Log body
-      if (args.body) {
-        if (Array.isArray(args.body._parts)) {
-          console.log('[API REQUEST] Body (FormData):');
-          args.body._parts.forEach(([key, val]) => {
-            console.log(`  ${key}:`, val);
-          });
-        } else if (typeof args.body === 'object') {
-          console.log('[API REQUEST] Body (JSON):', JSON.stringify(args.body, null, 2));
-        } else {
-          console.log('[API REQUEST] Body (Other):', args.body);
-        }
-      }
-      
-      // Log params
-      if (args.params) {
-        console.log('[API REQUEST] Params:', JSON.stringify(args.params, null, 2));
-      }
-      console.log('==================================================');
     }
 
     try {
       const result = await fetchBaseQuery({
         baseUrl: baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`,
       })(args, api, extraOptions);
-      
-      // Log response details
-      console.log('==================================================');
-      console.log(`[API RESPONSE] URL: ${args.url}`);
-      if (result.error) {
-        console.log('[API RESPONSE] Error:', JSON.stringify(result.error, null, 2));
-      } else {
-        console.log('[API RESPONSE] Success status:', result.data?.status);
-        console.log('[API RESPONSE] Data keys:', result.data ? Object.keys(result.data) : 'null');
-        console.log('[API RESPONSE] Full/Partial Data:', JSON.stringify(result.data).substring(0, 1000));
-      }
-      console.log('==================================================');
-      
       return result;
     } catch (err) {
-      console.error('[baseApi Catch Error]', err);
       throw err;
     }
   },
   tagTypes: ['User', 'Auth', 'Dashboard', 'Dimension'],
-  keepUnusedDataFor: 600, // 10 minutes cache
+  keepUnusedDataFor: 600,
   endpoints: builder => ({
     getFunctionalityCheck: builder.mutation({
       query: body => {
         const formData = new FormData();
-        formData.append('company', body.company);
+        formData.append('company', body.company || 'KDN');
 
         return {
           url: 'access/functionality_checks.php',
@@ -167,7 +93,7 @@ export const baseApi = createApi({
     getDimensionDropdown: builder.mutation({
       query: body => {
         const formData = new FormData();
-        formData.append('company', body.company);
+        formData.append('company', body.company || 'KDN');
 
         return {
           url: 'dropdown/dimension1.php',
@@ -182,7 +108,7 @@ export const baseApi = createApi({
     getStockMasterDropdown: builder.mutation({
       query: body => {
         const formData = new FormData();
-        formData.append('company', body.company);
+        formData.append('company', 'KDN');
         if (body.price_list) {
           formData.append('price_list', body.price_list);
         }
@@ -200,7 +126,7 @@ export const baseApi = createApi({
     getSalesCategory: builder.mutation({
       query: body => {
         const formData = new FormData();
-        formData.append('company', 'CRM');
+        formData.append('company', 'KDN');
 
         return {
           url: 'dropdown/sales_category.php',
@@ -215,7 +141,7 @@ export const baseApi = createApi({
     getSalesActivity: builder.mutation({
       query: body => {
         const formData = new FormData();
-        formData.append('company', 'CRM');
+        formData.append('company', 'KDN');
         formData.append('sales_category', body.sales_category);
 
         return {
@@ -231,7 +157,7 @@ export const baseApi = createApi({
     getHospital: builder.mutation({
       query: body => {
         const formData = new FormData();
-        formData.append('company', 'CRM');
+        formData.append('company', 'KDN');
         formData.append('user_id', body.id);
 
         return {
@@ -259,7 +185,7 @@ export const baseApi = createApi({
     getSalesProgressStatus: builder.mutation({
       query: body => {
         const formData = new FormData();
-        formData.append('company', 'CRM');
+        formData.append('company', 'KDN');
         formData.append('activity', body.activity);
 
         return {
@@ -275,7 +201,7 @@ export const baseApi = createApi({
     toggleErpStatus: builder.mutation({
       query: body => {
         const formData = new FormData();
-        formData.append('company', body.company);
+        formData.append('company', body.company || 'KDN');
         formData.append('activate', body.activate);
 
         return {
@@ -291,7 +217,7 @@ export const baseApi = createApi({
     getBankNames: builder.mutation({
       query: body => {
         const formData = new FormData();
-        formData.append('company', body.company);
+        formData.append('company', body.company || 'KDN');
 
         return {
           url: 'dropdown/bank_name.php',
@@ -303,39 +229,10 @@ export const baseApi = createApi({
         };
       },
     }),
-    getShippers: builder.mutation({
-      query: body => {
-        const formData = new FormData();
-        formData.append('company', body.company);
-        return {
-          url: 'dropdown/shippers.php',
-          method: 'POST',
-          body: formData,
-          headers: {
-            'Content-Type': 'multipart/form-data',
-          },
-        };
-      },
-    }),
-    getBranchAddress: builder.mutation({
-      query: body => {
-        const formData = new FormData();
-        formData.append('company', body.company);
-        formData.append('branch_code', body.branch_code);
-        return {
-          url: 'dropdown/branch_address.php',
-          method: 'POST',
-          body: formData,
-          headers: {
-            'Content-Type': 'multipart/form-data',
-          },
-        };
-      },
-    }),
     getCityDropdown: builder.mutation({
       query: body => {
         const formData = new FormData();
-        formData.append('company', 'CRM');
+        formData.append('company', 'KDN');
         formData.append('user_id', body.id);
         if (body.city) {
           formData.append('city', body.city);
@@ -351,7 +248,7 @@ export const baseApi = createApi({
     getTitleDropdown: builder.mutation({
       query: body => {
         const formData = new FormData();
-        formData.append('company', 'CRM');
+        formData.append('company', 'KDN');
         formData.append('user_id', body.id);
         return {
           url: 'dropdown/title.php',
@@ -364,7 +261,7 @@ export const baseApi = createApi({
     getCommunityDropdown: builder.mutation({
       query: body => {
         const formData = new FormData();
-        formData.append('company', 'CRM');
+        formData.append('company', 'KDN');
         formData.append('community', body.community !== undefined ? body.community : '');
         return {
           url: 'dropdown/community.php',
@@ -377,7 +274,7 @@ export const baseApi = createApi({
     getAdministrativeRoleDropdown: builder.mutation({
       query: body => {
         const formData = new FormData();
-        formData.append('company', 'CRM');
+        formData.append('company', 'KDN');
         formData.append('administrative_role', body.administrative_role !== undefined ? body.administrative_role : '');
         return {
           url: 'dropdown/administrative_role.php',
@@ -387,11 +284,10 @@ export const baseApi = createApi({
         };
       },
     }),
-
     getStockMasterMainDropdown: builder.mutation({
       query: body => {
         const formData = new FormData();
-        formData.append('company', 'CRM');
+        formData.append('company', 'KDN');
         return {
           url: 'dropdown/stock_master_main.php',
           method: 'POST',
@@ -403,7 +299,7 @@ export const baseApi = createApi({
     getDepartmentDropdown: builder.mutation({
       query: body => {
         const formData = new FormData();
-        formData.append('company', 'CRM');
+        formData.append('company', 'KDN');
         if (body.department) {
           formData.append('department', body.department);
         }
@@ -418,7 +314,7 @@ export const baseApi = createApi({
     getSurgicalSpecialityDropdown: builder.mutation({
       query: body => {
         const formData = new FormData();
-        formData.append('company', 'CRM');
+        formData.append('company', 'KDN');
         if (body.surgical_speciality) {
           formData.append('surgical_speciality', body.surgical_speciality);
         }
@@ -433,7 +329,7 @@ export const baseApi = createApi({
     getProductPlanCategoryDropdown: builder.mutation({
       query: body => {
         const formData = new FormData();
-        formData.append('company', 'CRM');
+        formData.append('company', 'KDN');
         formData.append('user_id', body.user_id);
         return {
           url: 'dropdown/product_plan_category.php',
@@ -476,7 +372,7 @@ export const baseApi = createApi({
     getPaymentTermsDropdown: builder.mutation({
       query: body => {
         const formData = new FormData();
-        formData.append('company', 'CRM');
+        formData.append('company', 'KDN');
         return {
           url: 'dropdown/payment_terms.php',
           method: 'POST',
@@ -503,7 +399,7 @@ export const baseApi = createApi({
     getCustomerTypeDropdown: builder.mutation({
       query: body => {
         const formData = new FormData();
-        formData.append('company', 'CRM');
+        formData.append('company', 'KDN');
         return {
           url: 'dropdown/customer_type.php',
           method: 'POST',
@@ -530,7 +426,7 @@ export const baseApi = createApi({
     addHospital: builder.mutation({
       query: body => {
         const formData = new FormData();
-        formData.append('company', 'CRM');
+        formData.append('company', 'KDN');
         formData.append('user_id', body.user_id);
         formData.append('name', body.name);
         formData.append('address', body.address || '');
@@ -559,11 +455,8 @@ export const {
   useGetSalesActivityMutation,
   useGetHospitalMutation,
   useGetSalesProgressStatusMutation,
-  useGetCustBranchDropdownMutation,
   useToggleErpStatusMutation,
   useGetBankNamesMutation,
-  useGetShippersMutation,
-  useGetBranchAddressMutation,
   useGetCityDropdownMutation,
   useGetTitleDropdownMutation,
   useGetCommunityDropdownMutation,

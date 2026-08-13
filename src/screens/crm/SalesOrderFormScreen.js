@@ -8,150 +8,91 @@ import {
   ScrollView,
   ActivityIndicator,
   StyleSheet,
-  Platform,
-  PermissionsAndroid,
 } from 'react-native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import Modal from 'react-native-modal';
 import Toast from 'react-native-toast-message';
 import { useTheme } from '@config/useTheme';
 import { useSelector } from 'react-redux';
-import {
-  useGetStockMasterDropdownMutation,
-  useGetCustBranchDropdownMutation,
-  useGetShippersMutation,
-  useGetBranchAddressMutation,
-} from '@api/baseApi';
-import { CustomDatePicker, SearchableDropdown } from '@components/common';
-import { launchImageLibrary, launchCamera } from 'react-native-image-picker';
+import { useGetStockMasterDropdownMutation } from '@api/baseApi';
 import { usePostServicePurchSaleMutation } from '@api/portalApi';
 import { selectCurrentUser } from '@store/slices/authSlice';
+import NetInfo from '@react-native-community/netinfo';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import syncManager from '../../services/OfflineSyncManager';
 
 const SalesOrderFormScreen = ({ navigation, route }) => {
   const { theme } = useTheme();
-
   const [cart, setCart] = useState([]);
-
   const [ProductModal, setProductModal] = useState(false);
   const [Search, setSearch] = useState('');
   const [selectProduct, setSelectProduct] = useState(null);
   const [quantity, setQuantity] = useState(1);
   const [price, setPrice] = useState('0');
-  const [poNo, setPoNo] = useState('');
-  const [poDate, setPoDate] = useState(new Date());
-  const [showDatePicker, setShowDatePicker] = useState(false);
-  const [shippingAddress, setShippingAddress] = useState(
-    route.params?.customer?.shipping_address ||
-      route.params?.customer?.address ||
-      '',
-  );
-  const [picture, setPicture] = useState(null);
   const [orderLoader, setOrderLoader] = useState(false);
-  const [selectedBranch, setSelectedBranch] = useState(null);
-  const [selectedShipperId, setSelectedShipperId] = useState(null);
-  const [branchAddresses, setBranchAddresses] = useState([]);
-
-  const { company } = useSelector(state => state.auth);
 
   const user = useSelector(selectCurrentUser);
-  const [getStockMaster] = useGetStockMasterDropdownMutation();
-  const [getBranchAddress, { isLoading: branchAddressLoading }] =
-    useGetBranchAddressMutation();
+
+  const [getStockMaster, { isLoading: isProductsLoading }] =
+    useGetStockMasterDropdownMutation();
   const [postOrder] = usePostServicePurchSaleMutation();
   const [products, setProducts] = useState([]);
-  const [branches, setBranches] = useState([]);
-
-  const [getCustBranchDropdown, { isLoading: branchLoading }] =
-    useGetCustBranchDropdownMutation();
-  const [getShippers] = useGetShippersMutation();
-
-  const [shippers, setShippers] = useState([]);
-  const [shippersLoading, setShippersLoading] = useState(false);
 
   useEffect(() => {
     fetchProducts();
-    fetchBranches();
-    fetchShippers();
   }, []);
 
-  const fetchShippers = async () => {
-    setShippersLoading(true);
+  const fetchProducts = async () => {
+    // 1. Load cached products from AsyncStorage for instant offline rendering
     try {
-      const response = await getShippers({
-        company: user?.company_user_code || company,
-      }).unwrap();
-      if (response && String(response.status) === 'true') {
-        setShippers(response.data || []);
-      }
-    } catch (error) {
-      console.log('Error fetching shippers:', error);
-    } finally {
-      setShippersLoading(false);
-    }
-  };
-
-  const fetchBranchAddresses = async branchCode => {
-    try {
-      const response = await getBranchAddress({
-        company: user?.company_user_code || company,
-        branch_code: branchCode,
-      }).unwrap();
-      if (response && String(response.status) === 'true') {
-        const addresses = (response.data || [])
-          .map((addr, idx) => ({ ...addr, uniqueId: String(idx) }))
-          .filter(a => a.value_name && a.value_name.trim() !== '');
-        setBranchAddresses(addresses);
-      } else {
-        setBranchAddresses([]);
+      const cached = await AsyncStorage.getItem('@kks_offline_stock_master');
+      if (cached) {
+        const cachedProducts = JSON.parse(cached);
+        if (Array.isArray(cachedProducts) && cachedProducts.length > 0) {
+          console.log('[SalesOrderForm] Loaded cached products count:', cachedProducts.length);
+          setProducts(cachedProducts);
+        }
       }
     } catch (e) {
-      console.log('Error fetching branch addresses:', e);
-      setBranchAddresses([]);
+      console.log('[SalesOrderForm] Cache Load Error:', e);
     }
-  };
 
-  const fetchBranches = async () => {
-    const customer = route.params?.customer || {};
-    const personId = customer.person_id;
-
-    if (personId) {
-      try {
-        const response = await getCustBranchDropdown({
-          company: user?.company_user_code || company,
-          person_id: personId,
-        }).unwrap();
-        if (response && String(response.status) === 'true') {
-          const fetchedBranches = response.data || [];
-          setBranches(fetchedBranches);
-
-          if (fetchedBranches.length > 0) {
-            setSelectedBranch(fetchedBranches[0].branch_code);
-            fetchBranchAddresses(fetchedBranches[0].branch_code);
-          }
-        }
-      } catch (error) {
-        console.log('Error fetching branches:', error);
-      }
-    }
-  };
-
-  const fetchProducts = async () => {
-    const customer = route.params?.customer || {};
-
+    // 2. Fetch online if connected
     try {
       const response = await getStockMaster({
-        company: user?.company_user_code || company,
-        price_list: customer.price_list || '',
+        company: 'KDN',
       }).unwrap();
-      if (response && response.data) {
-        setProducts(response.data);
+
+      let parsed = response;
+      if (typeof response === 'string') {
+        try {
+          const match = response.match(/(\{|\[)[\s\S]*(\}|\])/);
+          parsed = match ? JSON.parse(match[0]) : JSON.parse(response);
+        } catch (e) {
+          console.log('[SalesOrderForm] JSON Parse Error:', e);
+        }
+      }
+
+      let dataArr = [];
+      if (parsed && String(parsed.status) === 'true' && Array.isArray(parsed.data)) {
+        dataArr = parsed.data;
+      } else if (Array.isArray(parsed)) {
+        dataArr = parsed;
+      } else if (parsed && Array.isArray(parsed.data)) {
+        dataArr = parsed.data;
+      }
+
+      if (dataArr.length > 0) {
+        console.log('[SalesOrderForm] Online products loaded count:', dataArr.length);
+        setProducts(dataArr);
+        await AsyncStorage.setItem('@kks_offline_stock_master', JSON.stringify(dataArr));
       }
     } catch (error) {
-      console.log('Error fetching products:', error);
+      console.log('Error fetching products online (offline mode active):', error);
     }
   };
 
-  // Derived Values
+  // Derived Calculations
   const subTotal = cart.reduce(
     (sum, item) => sum + parseFloat(item.GrandTotal || 0),
     0,
@@ -246,14 +187,6 @@ const SalesOrderFormScreen = ({ navigation, route }) => {
   };
 
   const confirmOrder = async () => {
-    if (!selectedBranch) {
-      Toast.show({
-        type: 'error',
-        text1: 'Validation Error',
-        text2: 'Please Select a Branch',
-      });
-      return;
-    }
     if (cart.length === 0) {
       Toast.show({
         type: 'error',
@@ -262,35 +195,12 @@ const SalesOrderFormScreen = ({ navigation, route }) => {
       });
       return;
     }
-    if (!poNo || !poNo.trim()) {
-      Toast.show({
-        type: 'error',
-        text1: 'Validation Error',
-        text2: 'Please enter PO No',
-      });
-      return;
-    }
-    if (!selectedShipperId) {
-      Toast.show({
-        type: 'error',
-        text1: 'Validation Error',
-        text2: 'Please Select a Shipper',
-      });
-      return;
-    }
-    if (!shippingAddress || !shippingAddress.trim()) {
-      Toast.show({
-        type: 'error',
-        text1: 'Validation Error',
-        text2: 'Please enter Shipping Address',
-      });
-      return;
-    }
 
     setOrderLoader(true);
 
     try {
       const customer = route.params?.customer || {};
+      console.log(customer);
 
       const purch_order_details = cart.map(item => ({
         item_code: item.item_code,
@@ -310,32 +220,52 @@ const SalesOrderFormScreen = ({ navigation, route }) => {
 
       const payload = {
         order_no: '0',
-        person_id: customer.person_id,
+        person_id: customer.person_id || customer.customer_id || '',
         trans_type: '30',
         ord_date: formatDate(new Date()),
-        po_no: poNo,
-        po_date: formatDate(poDate),
         loc_code: customer.loc_code || '',
-        branch_code: selectedBranch,
+        branch_code: customer.branch_code || '',
         total: String(finalGrandTotal),
         price_list: customer.price_list || '',
-        ship_via: selectedShipperId || '',
+        ship_via: customer.ship_via || '',
         memo: '',
         purch_order_details: JSON.stringify(purch_order_details),
-        user_id: user?.company_user_id || '',
-        shiping_address: shippingAddress,
-        company: user?.company_user_code || '',
-        image: picture,
-        salesman: customer.salesman || '',
+        user_id: user?.id || '',
+        company: 'KDN',
+        salesman: customer.salesman || user?.salesman_code || '',
         payments: customer.payments || '',
+        dim_id: user?.dim_id || '',
       };
+
+      console.log('==================================================');
+      console.log('[CONFIRM ORDER PAYLOAD SENT TO SERVER]:', JSON.stringify(payload, null, 2));
+      console.log('==================================================');
+
+      const netState = await NetInfo.fetch();
+      if (!netState.isConnected || netState.isInternetReachable === false) {
+        await syncManager.addToQueue(
+          'CREATE_ORDER',
+          'portal/post_service_purch_sale.php',
+          payload,
+        );
+        Toast.show({
+          type: 'success',
+          text1: 'Order Saved Offline',
+          text2: 'Order queued to sync automatically when back online.',
+        });
+        setCart([]);
+        navigation.goBack();
+        return;
+      }
+
       const response = await postOrder(payload).unwrap();
+
+      console.log('==================================================');
+      console.log('[CONFIRM ORDER SERVER RESPONSE]:', JSON.stringify(response, null, 2));
+      console.log('==================================================');
 
       if (response && String(response.status) === 'true') {
         setCart([]);
-        setPicture(null);
-        setPoNo('');
-        setShippingAddress('');
         Toast.show({
           type: 'success',
           text1: 'Order confirmed successfully',
@@ -350,56 +280,51 @@ const SalesOrderFormScreen = ({ navigation, route }) => {
         });
       }
     } catch (error) {
-      console.log('Order Error:', error);
-      Toast.show({
-        type: 'error',
-        text1: 'Network Error',
-        text2: 'Could not place order',
-      });
+      console.log('Order Error, saving offline fallback:', error);
+      try {
+        await syncManager.addToQueue(
+          'CREATE_ORDER',
+          'portal/post_service_purch_sale.php',
+          payload,
+        );
+        Toast.show({
+          type: 'info',
+          text1: 'Order Saved Offline',
+          text2: 'Network request failed. Order queued for auto-sync.',
+        });
+        setCart([]);
+        navigation.goBack();
+      } catch (queueErr) {
+        Toast.show({
+          type: 'error',
+          text1: 'Network Error',
+          text2: 'Could not place order',
+        });
+      }
     } finally {
       setOrderLoader(false);
     }
   };
 
   const filteredProducts = products.filter(val => {
-    const desc = val.description ? String(val.description).toLowerCase() : '';
-    const sid = val.stock_id ? String(val.stock_id).toLowerCase() : '';
-    const q = Search.toLowerCase();
+    const desc = val.description
+      ? String(val.description).toLowerCase()
+      : val.name
+      ? String(val.name).toLowerCase()
+      : val.title
+      ? String(val.title).toLowerCase()
+      : '';
+    const sid = val.stock_id
+      ? String(val.stock_id).toLowerCase()
+      : val.item_code
+      ? String(val.item_code).toLowerCase()
+      : val.id
+      ? String(val.id).toLowerCase()
+      : '';
+    const q = Search.toLowerCase().trim();
+    if (!q) return true;
     return desc.includes(q) || sid.includes(q);
   });
-
-  const handlePickImage = async () => {
-    const options = { mediaType: 'photo', quality: 0.5 };
-    const result = await launchImageLibrary(options);
-    if (result.assets && result.assets.length > 0) {
-      setPicture(result.assets[0]);
-    }
-  };
-
-  const handleCaptureImage = async () => {
-    if (Platform.OS === 'android') {
-      const granted = await PermissionsAndroid.request(
-        PermissionsAndroid.PERMISSIONS.CAMERA,
-        {
-          title: 'Camera Permission',
-          message: 'App needs camera permission to take photos.',
-          buttonNeutral: 'Ask Me Later',
-          buttonNegative: 'Cancel',
-          buttonPositive: 'OK',
-        },
-      );
-      if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
-        Toast.show({ type: 'error', text1: 'Camera permission denied' });
-        return;
-      }
-    }
-
-    const options = { mediaType: 'photo', quality: 0.5, saveToPhotos: false };
-    const result = await launchCamera(options);
-    if (result.assets && result.assets.length > 0) {
-      setPicture(result.assets[0]);
-    }
-  };
 
   return (
     <View
@@ -412,22 +337,6 @@ const SalesOrderFormScreen = ({ navigation, route }) => {
             { backgroundColor: theme.colors.surface, shadowColor: '#000' },
           ]}
         >
-          {/* Select Branch */}
-          <SearchableDropdown
-            label="Select Branch"
-            placeholder="Select Branch"
-            data={branches}
-            selectedId={selectedBranch}
-            onSelect={item => {
-              setSelectedBranch(item.branch_code);
-              fetchBranchAddresses(item.branch_code);
-            }}
-            isLoading={branchLoading}
-            idKey="branch_code"
-            labelKey="br_name"
-            iconName="git-branch-outline"
-          />
-
           {/* Select Product */}
           <TouchableOpacity
             onPress={() => setProductModal(true)}
@@ -443,14 +352,33 @@ const SalesOrderFormScreen = ({ navigation, route }) => {
             <Text style={[styles.label, { color: theme.colors.text }]}>
               Select Product
             </Text>
-            <Text
-              style={[styles.inputValue, { color: theme.colors.textSecondary }]}
-              numberOfLines={1}
-            >
-              {selectProduct
-                ? selectProduct.description
-                : 'Choose a product...'}
-            </Text>
+            {isProductsLoading ? (
+              <View
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
+              >
+                <ActivityIndicator size="small" color={theme.colors.primary} />
+                <Text
+                  style={[
+                    styles.inputValue,
+                    { color: theme.colors.textSecondary, width: 'auto' },
+                  ]}
+                >
+                  Loading...
+                </Text>
+              </View>
+            ) : (
+              <Text
+                style={[
+                  styles.inputValue,
+                  { color: theme.colors.textSecondary },
+                ]}
+                numberOfLines={1}
+              >
+                {selectProduct
+                  ? selectProduct.description
+                  : 'Choose a product...'}
+              </Text>
+            )}
           </TouchableOpacity>
 
           {/* Quantity */}
@@ -664,231 +592,6 @@ const SalesOrderFormScreen = ({ navigation, route }) => {
             </View>
           )}
 
-          {/* PO No */}
-          <View
-            style={[
-              styles.inputContainer,
-              {
-                backgroundColor: theme.colors.surface,
-                borderColor: theme.colors.border,
-                borderWidth: 1,
-              },
-            ]}
-          >
-            <Text style={[styles.label, { color: theme.colors.text }]}>
-              PO No :
-            </Text>
-            <TextInput
-              value={poNo}
-              onChangeText={setPoNo}
-              placeholder="Enter PO No"
-              placeholderTextColor={theme.colors.textSecondary}
-              style={[
-                styles.textInput,
-                {
-                  color: theme.colors.text,
-                  borderBottomColor: theme.colors.border,
-                },
-              ]}
-            />
-          </View>
-
-          {/* PO Date */}
-          <TouchableOpacity
-            onPress={() => setShowDatePicker(true)}
-            style={[
-              styles.inputContainer,
-              {
-                backgroundColor: theme.colors.surface,
-                borderColor: theme.colors.border,
-                borderWidth: 1,
-              },
-            ]}
-          >
-            <Text style={[styles.label, { color: theme.colors.text }]}>
-              PO Date :
-            </Text>
-            <Text
-              style={[styles.inputValue, { color: theme.colors.textSecondary }]}
-              numberOfLines={1}
-            >
-              {poDate ? poDate.toLocaleDateString() : 'Select Date'}
-            </Text>
-          </TouchableOpacity>
-
-          {/* Select Shipper */}
-          <SearchableDropdown
-            label="Shipper"
-            placeholder="Select Shipper"
-            data={shippers}
-            selectedId={selectedShipperId}
-            onSelect={item => setSelectedShipperId(item.shipper_id)}
-            isLoading={shippersLoading}
-            idKey="shipper_id"
-            labelKey="shipper_name"
-            iconName="bus-outline"
-          />
-
-          {/* Select Branch Address */}
-          {branchAddresses.length > 0 && (
-            <SearchableDropdown
-              label="Select Branch Address"
-              placeholder="Select Address to Auto-fill"
-              data={branchAddresses}
-              selectedId={null}
-              onSelect={item => {
-                if (item.value_name) {
-                  setShippingAddress(item.value_name);
-                }
-              }}
-              isLoading={branchAddressLoading}
-              idKey="uniqueId"
-              labelKey="value_name"
-              iconName="location-outline"
-            />
-          )}
-          {/* Shipping Address */}
-          <View
-            style={[
-              styles.inputContainer,
-              {
-                backgroundColor: theme.colors.surface,
-                borderColor: theme.colors.border,
-                borderWidth: 1,
-                flexDirection: 'column',
-                alignItems: 'flex-start',
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.label,
-                { color: theme.colors.text, marginBottom: 10 },
-              ]}
-            >
-              Shipping Address :
-            </Text>
-            <TextInput
-              value={shippingAddress}
-              onChangeText={setShippingAddress}
-              placeholder="Enter Shipping Address"
-              placeholderTextColor={theme.colors.textSecondary}
-              style={[
-                styles.textInput,
-                {
-                  color: theme.colors.text,
-                  borderBottomColor: theme.colors.border,
-                  width: '100%',
-                  textAlign: 'left',
-                  marginLeft: 0,
-                },
-              ]}
-              multiline
-            />
-          </View>
-
-          {/* Attachment UI */}
-          <View style={styles.pictureSection}>
-            <Text
-              style={[
-                styles.label,
-                { color: theme.colors.textSecondary, marginBottom: 12 },
-              ]}
-            >
-              ATTACHMENT
-            </Text>
-            <View style={styles.pictureButtons}>
-              <TouchableOpacity
-                style={[
-                  styles.uploadBtn,
-                  {
-                    backgroundColor: theme.colors.surface,
-                    borderColor: theme.colors.border,
-                  },
-                ]}
-                onPress={handleCaptureImage}
-              >
-                <View
-                  style={[
-                    styles.btnIconCircle,
-                    { backgroundColor: theme.colors.primary + '15' },
-                  ]}
-                >
-                  <Ionicons
-                    name="camera"
-                    size={20}
-                    color={theme.colors.primary}
-                  />
-                </View>
-                <Text
-                  style={[styles.uploadBtnText, { color: theme.colors.text }]}
-                >
-                  Camera
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.uploadBtn,
-                  {
-                    backgroundColor: theme.colors.surface,
-                    borderColor: theme.colors.border,
-                  },
-                ]}
-                onPress={handlePickImage}
-              >
-                <View
-                  style={[
-                    styles.btnIconCircle,
-                    { backgroundColor: '#eab308' + '15' },
-                  ]}
-                >
-                  <Ionicons name="images" size={20} color="#eab308" />
-                </View>
-                <Text
-                  style={[styles.uploadBtnText, { color: theme.colors.text }]}
-                >
-                  Gallery
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            {picture && (
-              <View
-                style={[
-                  styles.imagePreviewContainer,
-                  { backgroundColor: theme.colors.primary + '08' },
-                ]}
-              >
-                <View
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    flex: 1,
-                  }}
-                >
-                  <Ionicons
-                    name="document-attach-outline"
-                    size={18}
-                    color={theme.colors.primary}
-                  />
-                  <Text
-                    style={[
-                      styles.imageName,
-                      { color: theme.colors.text, marginLeft: 8 },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {picture.fileName || 'Image Selected'}
-                  </Text>
-                </View>
-                <TouchableOpacity onPress={() => setPicture(null)}>
-                  <Ionicons name="close-circle" size={20} color="#ef4444" />
-                </TouchableOpacity>
-              </View>
-            )}
-          </View>
-
           {/* Confirm order Button */}
           <TouchableOpacity
             onPress={confirmOrder}
@@ -910,17 +613,6 @@ const SalesOrderFormScreen = ({ navigation, route }) => {
           </TouchableOpacity>
         </View>
       </ScrollView>
-
-      <CustomDatePicker
-        visible={showDatePicker}
-        onClose={() => setShowDatePicker(false)}
-        onSelect={date => {
-          setPoDate(date);
-          setShowDatePicker(false);
-        }}
-        selectedDate={poDate}
-        title="Select PO Date"
-      />
 
       {/* Product Selection Modal */}
       <Modal
@@ -960,8 +652,12 @@ const SalesOrderFormScreen = ({ navigation, route }) => {
             renderItem={({ item }) => (
               <TouchableOpacity
                 onPress={() => {
-                  setSelectProduct(item);
-                  setPrice(String(item.price || '0'));
+                  setSelectProduct({
+                    ...item,
+                    description: item.description || item.name || item.title || item.stock_id || 'Product',
+                    item_code: item.stock_id || item.item_code || item.id || '',
+                  });
+                  setPrice(String(item.price || item.unit_price || '0'));
                   setProductModal(false);
                 }}
                 style={[
@@ -972,7 +668,7 @@ const SalesOrderFormScreen = ({ navigation, route }) => {
                 <Text
                   style={[styles.productName, { color: theme.colors.text }]}
                 >
-                  {item.description}
+                  {item.description || item.name || item.title || item.stock_id}
                 </Text>
                 <Text
                   style={[
@@ -980,10 +676,40 @@ const SalesOrderFormScreen = ({ navigation, route }) => {
                     { color: theme.colors.textSecondary },
                   ]}
                 >
-                  {item.stock_id}
+                  {item.stock_id || item.item_code || item.id || ''}
                 </Text>
               </TouchableOpacity>
             )}
+            ListEmptyComponent={
+              <View style={{ padding: 40, alignItems: 'center' }}>
+                {isProductsLoading ? (
+                  <>
+                    <ActivityIndicator
+                      size="large"
+                      color={theme.colors.primary}
+                    />
+                    <Text
+                      style={{
+                        marginTop: 12,
+                        color: theme.colors.textSecondary,
+                        fontSize: 14,
+                      }}
+                    >
+                      Loading Products...
+                    </Text>
+                  </>
+                ) : (
+                  <Text
+                    style={{
+                      color: theme.colors.textSecondary,
+                      fontSize: 14,
+                    }}
+                  >
+                    No products available.
+                  </Text>
+                )}
+              </View>
+            }
           />
         </View>
       </Modal>
@@ -1109,55 +835,5 @@ const styles = StyleSheet.create({
   productCode: {
     fontSize: 12,
     marginTop: 2,
-  },
-  pictureSection: {
-    marginVertical: 10,
-    padding: 10,
-  },
-  pictureButtons: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
-  uploadBtn: {
-    flex: 1,
-    height: 60,
-    borderRadius: 16,
-    borderWidth: 1,
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    elevation: 1,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-  },
-  uploadBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  btnIconCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  imagePreviewContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: 12,
-    borderRadius: 12,
-    marginTop: 15,
-    borderWidth: 1,
-    borderColor: 'rgba(0,0,0,0.05)',
-  },
-  imageName: {
-    fontSize: 13,
-    flex: 1,
-    fontWeight: '500',
   },
 });

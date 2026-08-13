@@ -21,20 +21,22 @@ export const portalApi = baseApi.injectEndpoints({
       query: body => {
         const formData = new FormData();
         Object.keys(body).forEach(key => {
-          if (key === 'image' && body[key]) {
-            formData.append(key, {
-              uri: body[key].uri,
-              type: body[key].type,
-              name: body[key].fileName || 'image.jpg',
-            });
+          if (key === 'image') {
+            if (body[key] && typeof body[key] === 'object' && body[key].uri) {
+              formData.append(key, {
+                uri: body[key].uri,
+                type: body[key].type || 'image/jpeg',
+                name: body[key].fileName || 'image.jpg',
+              });
+            }
           } else if (key === 'purch_order_details') {
             const details =
               typeof body[key] === 'string'
                 ? body[key]
                 : JSON.stringify(body[key]);
             formData.append(key, details);
-          } else {
-            formData.append(key, body[key]);
+          } else if (body[key] !== undefined && body[key] !== null) {
+            formData.append(key, String(body[key]));
           }
         });
 
@@ -143,7 +145,7 @@ export const portalApi = baseApi.injectEndpoints({
     getHospitalData: builder.mutation({
       query: body => {
         const formData = new FormData();
-        formData.append('company', 'CRM');
+        formData.append('company', 'KDN');
         formData.append('user_id', body.user_id);
         return {
           url: 'portal/get_hospital_data.php',
@@ -196,6 +198,39 @@ export const portalApi = baseApi.injectEndpoints({
         };
       },
     }),
+    getSalesGroupsDropdown: builder.mutation({
+      query: body => {
+        const formData = new FormData();
+        formData.append('company', 'KDN');
+        return {
+          url: 'dropdown/sales_groups.php',
+          method: 'POST',
+          body: formData,
+          headers: {
+            'Content-Type': 'multipart/form-data',
+          },
+        };
+      },
+    }),
+    addDebtorsMaster: builder.mutation({
+      query: body => {
+        const formData = new FormData();
+        const payload = { company: 'KDN', ...(body || {}) };
+        Object.keys(payload).forEach(key => {
+          if (payload[key] !== undefined && payload[key] !== null) {
+            formData.append(key, String(payload[key]));
+          }
+        });
+        return {
+          url: 'salesman_portal/debtors_master_post.php',
+          method: 'POST',
+          body: formData,
+          headers: {
+            'Content-Type': 'multipart/form-data',
+          },
+        };
+      },
+    }),
   }),
   overrideExisting: true,
 });
@@ -212,4 +247,6 @@ export const {
   useGetHospitalDataMutation,
   useGetLiveTrackingMutation,
   useUpdateLiveTrackingMutation,
+  useGetSalesGroupsDropdownMutation,
+  useAddDebtorsMasterMutation,
 } = portalApi;

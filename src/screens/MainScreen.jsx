@@ -5,7 +5,6 @@ import {
   StyleSheet,
   TouchableOpacity,
   ScrollView,
-  Switch,
   Platform,
   PermissionsAndroid,
 } from 'react-native';
@@ -22,10 +21,14 @@ import { selectUserRole } from '@store/slices/authSlice';
 const MainScreen = ({ navigation }) => {
   const { theme } = useTheme();
   const dispatch = useDispatch();
-  const [showMenu, setShowMenu] = useState(false);
   const userRole = useSelector(selectUserRole);
   const user = useSelector(state => state.auth.user);
+  const company = useSelector(state => state.auth.company);
   const [selectedMenuCompany, setSelectedMenuCompany] = useState(null);
+
+  // If user selected "KKS" at login (company: "KDN"), show All Modules grid view.
+  // If user selected "KKS Portal" at login (company: "KKS"), show Sales Dashboard (Mark Attendance + 4 Cards).
+  const isAllModulesView = company === 'KDN';
 
   // Custom Alert Modal State for startup Location check
   const [locationModalVisible, setLocationModalVisible] = useState(false);
@@ -256,27 +259,6 @@ const MainScreen = ({ navigation }) => {
                 <ThemeDropdown />
               </View>
 
-              {/* Menu Toggle Switch */}
-              {isToggleAllowed && (
-                <Switch
-                  value={showMenu}
-                  onValueChange={setShowMenu}
-                  trackColor={{
-                    false: 'rgba(255, 255, 255, 0.3)',
-                    true: theme.colors.secondary || '#FFFFFF',
-                  }}
-                  thumbColor={showMenu ? '#FFFFFF' : '#f4f3f4'}
-                  ios_backgroundColor="rgba(255, 255, 255, 0.2)"
-                  style={{
-                    marginLeft: 8,
-                    transform:
-                      Platform.OS === 'ios'
-                        ? [{ scaleX: 0.8 }, { scaleY: 0.8 }]
-                        : [{ scaleX: 0.9 }, { scaleY: 0.9 }],
-                  }}
-                />
-              )}
-
               {/* Logout Button */}
               <TouchableOpacity
                 onPress={handleLogout}
@@ -301,9 +283,8 @@ const MainScreen = ({ navigation }) => {
         contentContainerStyle={dynamicStyles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {showMenu ? (
+        {isAllModulesView ? (
           <>
-            <Text style={dynamicStyles.sectionHeader}>ALL MODULES</Text>
             {chunkArray(menuItems, 2).map((row, rowIndex) => (
               <View key={rowIndex} style={dynamicStyles.gridRow}>
                 {row.map(item => renderCard(item))}
@@ -340,9 +321,6 @@ const MainScreen = ({ navigation }) => {
               />
             </TouchableOpacity>
 
-            {/* QUICK ACTIONS SECTION (4 Prominent Boxes) */}
-            <Text style={dynamicStyles.sectionHeader}>QUICK ACTIONS</Text>
-            
             {/* Row 1: New Order & Order Status */}
             <View style={dynamicStyles.gridRow}>
               {renderCard(mainActions[0])}

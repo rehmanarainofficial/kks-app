@@ -23,6 +23,8 @@ import {
 import { selectCurrentUser } from '@store/slices/authSlice';
 import { generateAndShareOrderChallanPDF } from '../../utils/PDFOrderChallanService';
 import { CustomAlertModal } from '@components/common';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import syncManager from '../../services/OfflineSyncManager';
 
 const SalesOrderStatusScreen = () => {
   const { theme } = useTheme();
@@ -79,17 +81,53 @@ const SalesOrderStatusScreen = () => {
   };
 
   const fetchOrders = async () => {
+    // 1. Load cached orders from AsyncStorage for instant rendering
+    try {
+      const cached = await AsyncStorage.getItem('@kks_offline_order_status');
+      if (cached) {
+        setOrders(JSON.parse(cached));
+      }
+    } catch (e) {}
+
+    // 2. Check for offline queued orders in syncManager
+    const queuedOrders = syncManager
+      .getQueue()
+      .filter(q => q.actionType === 'CREATE_ORDER')
+      .map(item => ({
+        trans_no: 'OFFLINE-' + (item.timestamp || Date.now()),
+        reference: 'Pending Offline Sync',
+        customer: item.payload?.person_id || 'Offline Customer Order',
+        ord_date: item.payload?.ord_date || new Date().toISOString().split('T')[0],
+        total: item.payload?.total || '0',
+        status: 'Offline Pending',
+        isOfflinePending: true,
+      }));
+
     try {
       const response = await getOrderStatusListing({
-        company: user?.company_user_code || '',
-        user_id: user?.company_user_id || '',
+        company: user?.company_user_code || 'KDN',
+        user_id: user?.id || '',
       }).unwrap();
 
       if (response && String(response.status) === 'true') {
-        setOrders(response.data || []);
+        const fetchedOrders = response.data || [];
+        const mergedOrders = [...queuedOrders, ...fetchedOrders];
+        setOrders(mergedOrders);
+        await AsyncStorage.setItem(
+          '@kks_offline_order_status',
+          JSON.stringify(mergedOrders),
+        );
+      } else if (queuedOrders.length > 0) {
+        setOrders(queuedOrders);
       }
     } catch (error) {
-      console.log('Error fetching orders:', error);
+      console.log('Error fetching orders, using cached fallback:', error);
+      if (queuedOrders.length > 0) {
+        setOrders(prev => [
+          ...queuedOrders,
+          ...prev.filter(p => !p.isOfflinePending),
+        ]);
+      }
     }
   };
 

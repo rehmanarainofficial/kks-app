@@ -16,21 +16,22 @@ const authSlice = createSlice({
   initialState,
   reducers: {
     setCredentials: (state, action) => {
-      let { user } = action.payload;
+      let { user, company } = action.payload;
+      const targetCompany = company || 'KKS';
       if (user) {
         user = {
           ...user,
-          company_user_code: 'KKS',
+          company_user_code: targetCompany,
           company_user_id: user.id || user.company_user_id,
         };
       }
       state.user = user;
-      state.company = 'KKS';
+      state.company = targetCompany;
       state.isAuthenticated = true;
 
       // Persist to AsyncStorage
       AsyncStorage.setItem('user', JSON.stringify(user));
-      AsyncStorage.setItem('company', 'KKS');
+      AsyncStorage.setItem('company', targetCompany);
     },
     logout: state => {
       state.user = null;
@@ -46,15 +47,16 @@ const authSlice = createSlice({
       state.isLoading = action.payload;
     },
     restoreSession: (state, action) => {
-      let { user } = action.payload;
+      let { user, company } = action.payload;
+      const targetCompany = company || 'KKS';
       if (user) {
         user = {
           ...user,
-          company_user_code: 'KKS',
+          company_user_code: targetCompany,
           company_user_id: user.id || user.company_user_id,
         };
         state.user = user;
-        state.company = 'KKS';
+        state.company = targetCompany;
         state.isAuthenticated = true;
       }
     },

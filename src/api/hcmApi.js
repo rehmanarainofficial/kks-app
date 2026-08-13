@@ -7,10 +7,10 @@ export const hcmApi = baseApi.injectEndpoints({
         const formData = new FormData();
         formData.append('emp_code', body.emp_code);
         formData.append('date', body.date);
-        formData.append('company', 'KKS');
+        formData.append('company', 'KDN');
 
         const result = await baseQuery({
-          url: 'hcm/get_attendence_detail.php',
+          url: 'portal/get_attendence_detail.php',
           method: 'POST',
           body: formData,
         });
@@ -31,7 +31,7 @@ export const hcmApi = baseApi.injectEndpoints({
         formData.append('in_out', '1');
         formData.append('status1', '1');
         formData.append('id', '0');
-        formData.append('company', 'KKS');
+        formData.append('company', 'KDN');
 
         const result = await baseQuery({
           url: 'portal/user_attendance_post.php',

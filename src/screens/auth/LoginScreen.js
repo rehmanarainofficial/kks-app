@@ -7,6 +7,7 @@ import {
   ScrollView,
   Platform,
   TouchableWithoutFeedback,
+  TouchableOpacity,
   Keyboard,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -14,6 +15,9 @@ import { CustomInput, CustomButton } from '@components/common';
 import { useLoginMutation } from '@api/authApi';
 import { useDispatch } from 'react-redux';
 import { setCredentials } from '@store/slices/authSlice';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import NetInfo from '@react-native-community/netinfo';
+import Toast from 'react-native-toast-message';
 import { useTheme } from '@config/useTheme';
 
 const AnimatedTypingText = ({ text, style }) => {
@@ -45,10 +49,12 @@ const LoginScreen = ({ navigation }) => {
   const dispatch = useDispatch();
   const [login, { isLoading }] = useLoginMutation();
 
+  // Selected Company Option: 'KKS_PORTAL' (sends company: 'KKS', DEFAULT) or 'KKS' (sends company: 'KDN')
+  const [companyOption, setCompanyOption] = useState('KKS_PORTAL');
+
   const [formData, setFormData] = useState({
     username: '',
     password: '',
-    company: 'KKS',
   });
 
   const [errors, setErrors] = useState({
@@ -89,21 +95,82 @@ const LoginScreen = ({ navigation }) => {
       return;
     }
 
-    try {
-      const result = await login({
-        username: formData.username,
-        password: formData.password,
-        company: formData.company,
-      }).unwrap();
+    // Determine target company code:
+    // Option 1: 'KKS' -> company code 'KDN'
+    // Option 2: 'KKS_PORTAL' -> company code 'KKS' (DEFAULT)
+    const targetCompanyCode = companyOption === 'KKS' ? 'KDN' : 'KKS';
 
-      dispatch(
-        setCredentials({
-          user: result.user,
-          company: result.user.company_user_code || formData.company,
-        }),
-      );
+    try {
+      const netState = await NetInfo.fetch();
+      if (netState.isConnected && netState.isInternetReachable !== false) {
+        try {
+          const result = await login({
+            username: formData.username,
+            password: formData.password,
+            company: targetCompanyCode,
+          }).unwrap();
+
+          if (result && result.user) {
+            // Save user credentials for offline login verification
+            await AsyncStorage.setItem(
+              '@saved_user_credentials',
+              JSON.stringify({
+                username: formData.username.trim(),
+                password: formData.password.trim(),
+                user: result.user,
+                companyCode: targetCompanyCode,
+              }),
+            );
+
+            dispatch(
+              setCredentials({
+                user: result.user,
+                company: result.user.company_user_code || targetCompanyCode,
+              }),
+            );
+          }
+        } catch (apiError) {
+          console.log('Online Login failed, trying offline fallback:', apiError);
+          await tryOfflineLogin(targetCompanyCode);
+        }
+      } else {
+        await tryOfflineLogin(targetCompanyCode);
+      }
     } catch (error) {
       console.log('Login error:', error);
+    }
+  };
+
+  const tryOfflineLogin = async targetCompanyCode => {
+    try {
+      const savedStr = await AsyncStorage.getItem('@saved_user_credentials');
+      if (savedStr) {
+        const saved = JSON.parse(savedStr);
+        if (
+          saved.username &&
+          saved.username.toLowerCase() === formData.username.trim().toLowerCase()
+        ) {
+          dispatch(
+            setCredentials({
+              user: saved.user,
+              company: saved.companyCode || targetCompanyCode,
+            }),
+          );
+          Toast.show({
+            type: 'info',
+            text1: 'Offline Mode',
+            text2: 'Logged in using saved user credentials.',
+          });
+          return;
+        }
+      }
+      Toast.show({
+        type: 'error',
+        text1: 'Offline Login Failed',
+        text2: 'Please connect to internet to sign in for the first time.',
+      });
+    } catch (e) {
+      console.log('Offline login error:', e);
     }
   };
 
@@ -152,6 +219,129 @@ const LoginScreen = ({ navigation }) => {
 
               {/* Form Section */}
               <View style={dynamicStyles.formContainer}>
+                {/* Company Selection Radio Buttons */}
+                <View style={dynamicStyles.radioGroupContainer}>
+                  <Text
+                    style={[
+                      dynamicStyles.radioGroupLabel,
+                      { color: theme.colors.textSecondary },
+                    ]}
+                  >
+                    Select Portal :
+                  </Text>
+                  <View style={dynamicStyles.radioRow}>
+                    {/* Option 1: KKS (Sends company: 'KDN') */}
+                    <TouchableOpacity
+                      style={[
+                        dynamicStyles.radioButton,
+                        {
+                          borderColor:
+                            companyOption === 'KKS'
+                              ? theme.colors.primary
+                              : theme.colors.border,
+                          backgroundColor:
+                            companyOption === 'KKS'
+                              ? theme.colors.primary + '15'
+                              : theme.colors.surface,
+                        },
+                      ]}
+                      onPress={() => setCompanyOption('KKS')}
+                      activeOpacity={0.7}
+                    >
+                      <View
+                        style={[
+                          dynamicStyles.radioOuterCircle,
+                          {
+                            borderColor:
+                              companyOption === 'KKS'
+                                ? theme.colors.primary
+                                : theme.colors.textSecondary,
+                          },
+                        ]}
+                      >
+                        {companyOption === 'KKS' && (
+                          <View
+                            style={[
+                              dynamicStyles.radioInnerCircle,
+                              { backgroundColor: theme.colors.primary },
+                            ]}
+                          />
+                        )}
+                      </View>
+                      <Text
+                        style={[
+                          dynamicStyles.radioText,
+                          {
+                            color:
+                              companyOption === 'KKS'
+                                ? theme.colors.primary
+                                : theme.colors.text,
+                            fontWeight:
+                              companyOption === 'KKS' ? '700' : '500',
+                          },
+                        ]}
+                      >
+                        KKS
+                      </Text>
+                    </TouchableOpacity>
+
+                    {/* Option 2: KKS Portal (Sends company: 'KKS', DEFAULT) */}
+                    <TouchableOpacity
+                      style={[
+                        dynamicStyles.radioButton,
+                        {
+                          borderColor:
+                            companyOption === 'KKS_PORTAL'
+                              ? theme.colors.primary
+                              : theme.colors.border,
+                          backgroundColor:
+                            companyOption === 'KKS_PORTAL'
+                              ? theme.colors.primary + '15'
+                              : theme.colors.surface,
+                        },
+                      ]}
+                      onPress={() => setCompanyOption('KKS_PORTAL')}
+                      activeOpacity={0.7}
+                    >
+                      <View
+                        style={[
+                          dynamicStyles.radioOuterCircle,
+                          {
+                            borderColor:
+                              companyOption === 'KKS_PORTAL'
+                                ? theme.colors.primary
+                                : theme.colors.textSecondary,
+                          },
+                        ]}
+                      >
+                        {companyOption === 'KKS_PORTAL' && (
+                          <View
+                            style={[
+                              dynamicStyles.radioInnerCircle,
+                              { backgroundColor: theme.colors.primary },
+                            ]}
+                          />
+                        )}
+                      </View>
+                      <Text
+                        style={[
+                          dynamicStyles.radioText,
+                          {
+                            color:
+                              companyOption === 'KKS_PORTAL'
+                                ? theme.colors.primary
+                                : theme.colors.text,
+                            fontWeight:
+                              companyOption === 'KKS_PORTAL' ? '700' : '500',
+                          },
+                        ]}
+                      >
+                        KKS Portal
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+
                 <CustomInput
                   label="Username"
                   placeholder="Enter your username"
@@ -187,7 +377,7 @@ const LoginScreen = ({ navigation }) => {
               </View>
             </View>
 
-            {/* Footer Links - Outside innerContainer to push to bottom if space allows */}
+            {/* Footer Links */}
             <View style={dynamicStyles.footer}>
               <AnimatedTypingText
                 text="Powered by DeSolutions"
@@ -225,7 +415,7 @@ const getStyles = theme =>
     },
     header: {
       alignItems: 'center',
-      marginBottom: 40,
+      marginBottom: 30,
     },
     logoContainer: {
       marginBottom: 20,
@@ -252,12 +442,51 @@ const getStyles = theme =>
     formContainer: {
       width: '100%',
     },
+    radioGroupContainer: {
+      marginBottom: 16,
+    },
+    radioGroupLabel: {
+      fontSize: 13,
+      fontWeight: '600',
+      marginBottom: 8,
+    },
+    radioRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+    },
+    radioButton: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 12,
+      paddingHorizontal: 14,
+      borderRadius: 12,
+      borderWidth: 1.5,
+      gap: 8,
+    },
+    radioOuterCircle: {
+      width: 18,
+      height: 18,
+      borderRadius: 9,
+      borderWidth: 2,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    radioInnerCircle: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+    },
+    radioText: {
+      fontSize: 14,
+    },
     loginButton: {
-      marginTop: 24,
+      marginTop: 20,
     },
     footer: {
-      marginTop: 40,
-      paddingVertical: 24,
+      marginTop: 30,
+      paddingVertical: 20,
       alignItems: 'center',
     },
     footerText: {

@@ -21,6 +21,9 @@ import {
   useGetAttendanceDetailMutation,
   usePostAttendanceMutation,
 } from '@api/hcmApi';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import NetInfo from '@react-native-community/netinfo';
+import syncManager from '../../services/OfflineSyncManager';
 
 const { width } = Dimensions.get('window');
 
@@ -72,17 +75,52 @@ const AttendanceScreen = () => {
 
   const fetchHistory = async () => {
     const currentDateStr = new Date().toISOString().split('T')[0];
+
+    // 1. Load cached history for instant rendering
+    try {
+      const cached = await AsyncStorage.getItem('@kks_offline_attendance_history');
+      if (cached) {
+        setAttendanceHistory(JSON.parse(cached));
+      }
+    } catch (e) {}
+
+    // 2. Check queued offline attendance items
+    const queuedAtt = syncManager.getQueue().filter(q => q.actionType === 'MARK_ATTENDANCE');
+    const queuedItems = queuedAtt.map(q => ({
+      ActivityDate: q.payload.ActivityDate,
+      ActivityTime: q.payload.ActivityTime,
+      current_location: q.payload.current_location,
+      status: q.payload.in_out || '1',
+      isOfflinePending: true,
+    }));
+
     try {
       const response = await getAttendanceDetail({
         emp_code: userData?.emp_code || '',
         date: currentDateStr,
       }).unwrap();
 
-      if (response.status === 'true' || response.status === true) {
-        setAttendanceHistory(response.data || []);
+      let parsed = response;
+      if (typeof response === 'string') {
+        try {
+          const match = response.match(/(\{|\[)[\s\S]*(\}|\])/);
+          parsed = match ? JSON.parse(match[0]) : JSON.parse(response);
+        } catch (e) {}
+      }
+
+      if (parsed && (String(parsed.status) === 'true' || parsed.status === true)) {
+        const fetchedList = parsed.data || [];
+        const merged = [...queuedItems, ...fetchedList];
+        setAttendanceHistory(merged);
+        await AsyncStorage.setItem('@kks_offline_attendance_history', JSON.stringify(fetchedList));
+      } else if (queuedItems.length > 0) {
+        setAttendanceHistory(queuedItems);
       }
     } catch (error) {
       console.log('Fetch History Error:', error);
+      if (queuedItems.length > 0) {
+        setAttendanceHistory(prev => (prev.length === 0 ? queuedItems : prev));
+      }
     }
   };
 
@@ -218,6 +256,27 @@ const AttendanceScreen = () => {
 
     setLoading(true);
     try {
+      const netState = await NetInfo.fetch();
+      if (!netState.isConnected || netState.isInternetReachable === false) {
+        const offlinePayload = {
+          ...payload,
+          company: 'KDN',
+        };
+        await syncManager.addToQueue(
+          'MARK_ATTENDANCE',
+          'portal/user_attendance_post.php',
+          offlinePayload,
+        );
+        showFeedback(
+          'success',
+          'Attendance Saved Offline!',
+          'Attendance saved offline. It will sync automatically when back online.',
+        );
+        if (isDVR) setDVRModalVisible(false);
+        fetchHistory();
+        return;
+      }
+
       const responseData = await postAttendanceMutation(payload).unwrap();
 
       if (responseData.status === 'true' || responseData.status === true) {
@@ -240,12 +299,35 @@ const AttendanceScreen = () => {
         );
       }
     } catch (error) {
-      console.log('Attendance Request Error details:', error);
-      showFeedback(
-        'error',
-        'Network Error',
-        error.message || 'An error occurred while connecting to the server.',
-      );
+      console.log('Attendance Request Error, saving offline fallback:', error);
+      try {
+        const offlinePayload = {
+          ...payload,
+          company: 'KDN',
+        };
+        await syncManager.addToQueue(
+          'MARK_ATTENDANCE',
+          'portal/user_attendance_post.php',
+          offlinePayload,
+        );
+        showFeedback(
+          'success',
+          'Attendance Saved Offline!',
+          'Network request failed. Attendance queued to sync automatically.',
+        );
+        if (isDVR) setDVRModalVisible(false);
+        fetchHistory();
+      } catch (queueErr) {
+        const serverErrMsg =
+          error?.data && typeof error.data === 'string'
+            ? error.data
+            : error?.message || 'An error occurred while connecting to the server.';
+        showFeedback(
+          'error',
+          'Server Error',
+          serverErrMsg,
+        );
+      }
     } finally {
       setLoading(false);
     }

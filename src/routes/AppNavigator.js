@@ -86,14 +86,17 @@ const getAddressFromCoords = async (lat, lon) => {
       `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}`,
       {
         headers: {
-          'User-Agent': 'Desolution-App',
+          'User-Agent': 'Desolution-App/1.0',
         },
       },
     );
-    const data = await response.json();
-    return data.display_name || 'Unknown Location';
+    const text = await response.text();
+    if (text && text.trim().startsWith('{')) {
+      const data = JSON.parse(text);
+      return data.display_name || 'Unknown Location';
+    }
+    return 'Unknown Location';
   } catch (error) {
-    console.log('Error reverse geocoding:', error);
     return 'Unknown Location';
   }
 };
@@ -443,7 +446,11 @@ const AppNavigator = () => {
               component={FinanceScreen}
             />
 
-            <Stack.Screen name="HCMAttendance" component={AttendanceScreen} />
+            <Stack.Screen
+              name="HCMAttendance"
+              component={AttendanceScreen}
+              options={{ title: 'Attendance' }}
+            />
             <Stack.Screen
               name="HCMExpenseClaim"
               component={ExpenseClaimInquiryScreen}

@@ -24,12 +24,7 @@ import { useSelector } from 'react-redux';
 import {
   useGetSalesCategoryMutation,
   useGetSalesActivityMutation,
-  useGetHospitalMutation,
-  useGetHospitalContactsMutation,
-  useGetDailyWorkingPlanMutation,
-  useAddDailyWorkingPlanMutation,
   useGetSalesProgressStatusMutation,
-  useDeleteDailyWorkingPlanMutation,
   useGetProductPlanCategoryDropdownMutation,
 } from '@api/baseApi';
 
@@ -68,21 +63,10 @@ const SaleTaskScreen = ({ navigation, route }) => {
 
   const [getSalesCategory, { data: catRes, isLoading: catLoading }] =
     useGetSalesCategoryMutation();
-  const [getSalesActivity, { data: actRes, isLoading: actLoading }] =
-    useGetSalesActivityMutation();
-  const [getHospital, { data: hospRes, isLoading: hospLoading }] =
-    useGetHospitalMutation();
-  const [getHospitalContacts, { data: contactRes, isLoading: contactLoading }] =
-    useGetHospitalContactsMutation();
-  const [getDailyWorkingPlan, { isLoading: planLoading }] =
-    useGetDailyWorkingPlanMutation();
-  const [addDailyWorkingPlan, { isLoading: addLoading }] =
-    useAddDailyWorkingPlanMutation();
   const [
     getSalesProgressStatus,
     { data: progressStatusRes, isLoading: progressStatusLoading },
   ] = useGetSalesProgressStatusMutation();
-  const [deleteDailyWorkingPlan] = useDeleteDailyWorkingPlanMutation();
   const [
     getProductPlanCategory,
     { data: prodCatRes, isLoading: prodCatLoading },
@@ -97,34 +81,15 @@ const SaleTaskScreen = ({ navigation, route }) => {
   };
 
   const fetchDailyPlan = useCallback(async () => {
-    if (!user?.id) return;
-    try {
-      const response = await getDailyWorkingPlan({
-        user_id: user?.id,
-        date: getCurrentDate(),
-      }).unwrap();
-      if (response.status === 'true') {
-        setDailyPlans(response.data || []);
-      }
-    } catch (error) {
-      console.error('Fetch Plan Error:', error);
-    }
-  }, [user?.id, getDailyWorkingPlan]);
+    setDailyPlans([]);
+  }, []);
 
   useEffect(() => {
     if (user?.id) {
       getSalesCategory({});
-      getHospital({ id: user?.id });
       getProductPlanCategory({ user_id: user?.id });
-      fetchDailyPlan();
     }
-  }, [
-    user?.id,
-    getSalesCategory,
-    getHospital,
-    getProductPlanCategory,
-    fetchDailyPlan,
-  ]);
+  }, [user?.id, getSalesCategory, getProductPlanCategory]);
 
   const onRefresh = async () => {
     setRefreshing(true);

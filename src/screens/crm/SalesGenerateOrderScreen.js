@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useLayoutEffect } from 'react';
 import { useNavigation } from '@react-navigation/native';
 import {
   View,
@@ -9,66 +9,30 @@ import {
   ActivityIndicator,
   RefreshControl,
   TextInput,
-  ScrollView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/Ionicons';
+import Toast from 'react-native-toast-message';
 import { useTheme } from '@config/useTheme';
-import { generateAndShareStatementPDF } from '../../utils/PDFExportService';
 import {
   useGetDebtorsMasterQuery,
-  useGetOutstandingReportMutation,
 } from '@api/portalApi';
 import { useSelector } from 'react-redux';
 import { selectCurrentUser } from '@store/slices/authSlice';
-import { CustomAlertModal } from '@components/common';
 
 const CustomerCard = ({ item, theme }) => {
   const styles = getCardStyles(theme);
   const navigation = useNavigation();
-  const user = useSelector(selectCurrentUser);
-  const [modalConfig, setModalConfig] = React.useState({
-    visible: false,
-    title: '',
-    message: '',
-  });
 
   const cleanName = item.name ? item.name.replace(/&amp;/g, '&') : '';
   const displayName = item.city ? `${cleanName} , ${item.city}` : cleanName;
 
-  const [getOutstandingReport, { isLoading: isReportLoading }] =
-    useGetOutstandingReportMutation();
-
-  const handleSharePDF = async () => {
-    try {
-      const res = await getOutstandingReport({
-        company: user?.company_user_code,
-        customer_id: item.person_id,
-      }).unwrap();
-
-      if (res && String(res.status) === 'true') {
-        await generateAndShareStatementPDF(
-          cleanName,
-          item.payment_terms || 0,
-          res.data || [],
-          user?.company_name,
-        );
-      } else {
-        await generateAndShareStatementPDF(
-          cleanName,
-          item.payment_terms || 0,
-          [],
-          user?.company_name,
-        );
-      }
-    } catch (e) {
-      console.log('Error in handleSharePDF:', e);
-      setModalConfig({
-        visible: true,
-        title: 'Share Cancelled',
-        message: e.message || 'User did not share.',
-      });
-    }
+  const handleVisit = () => {
+    Toast.show({
+      type: 'info',
+      text1: 'Customer Visit Marked',
+      text2: `Recorded visit for ${cleanName}`,
+    });
   };
 
   return (
@@ -88,41 +52,13 @@ const CustomerCard = ({ item, theme }) => {
         {/* Left Column: Details */}
         <View style={styles.detailsColumn}>
           {/* Outstanding */}
-          <TouchableOpacity
-            onPress={() =>
-              navigation.navigate('CustomerBalanceDetails', {
-                customerId: item.person_id || item.customer_id,
-                customerName: item.name,
-                company: user?.company_user_code,
-              })
-            }
-          >
-            <View style={styles.detailRow}>
-              <Icon name="pie-chart" size={14} color={theme.colors.primary} />
-              <Text style={styles.detailLabel}>OUTSTANDING</Text>
-            </View>
-            <Text style={styles.detailValueRed}>
-              {Math.floor(item.outstanding || 0).toLocaleString()}
-            </Text>
-          </TouchableOpacity>
-
-          {/* Due */}
-          <TouchableOpacity
-            onPress={() =>
-              navigation.navigate('CustomerAging', {
-                customerId: item.person_id || item.customer_id,
-                customerName: item.name,
-                company: user?.company_user_code,
-              })
-            }
-            style={{ marginTop: 12 }}
-          >
-            <View style={styles.detailRow}>
-              <Icon name="warning" size={14} color={theme.colors.primary} />
-              <Text style={styles.detailLabel}>DUE</Text>
-            </View>
-            <Text style={styles.detailValueRed}>{item.due ?? '0'}</Text>
-          </TouchableOpacity>
+          <View style={styles.detailRow}>
+            <Icon name="pie-chart" size={14} color={theme.colors.primary} />
+            <Text style={styles.detailLabel}>OUTSTANDING</Text>
+          </View>
+          <Text style={styles.detailValueRed}>
+            {Math.floor(item.outstanding || 0).toLocaleString()}
+          </Text>
 
           {/* Payment Terms */}
           <View style={[styles.detailRow, { marginTop: 12 }]}>
@@ -143,83 +79,47 @@ const CustomerCard = ({ item, theme }) => {
           </Text>
         </View>
 
-        {/* Right Column: Buttons */}
+        {/* Right Column: Visit & New Order Buttons */}
         <View style={styles.actionsColumn}>
           <TouchableOpacity
             style={[
               styles.actionButton,
               {
+                borderColor: theme.colors.success || '#10b981',
+                backgroundColor: (theme.colors.success || '#10b981') + '12',
+              },
+            ]}
+            onPress={handleVisit}
+          >
+            <Icon name="walk-outline" size={18} color={theme.colors.success || '#10b981'} />
+            <Text
+              style={[styles.actionBtnText, { color: theme.colors.success || '#10b981' }]}
+            >
+              Visit
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.actionButton,
+              {
                 borderColor: theme.colors.primary,
-                backgroundColor: theme.colors.primary + '0D',
+                backgroundColor: theme.colors.primary + '12',
               },
             ]}
             onPress={() =>
               navigation.navigate('SalesOrderForm', { customer: item })
             }
           >
-            <Icon name="cart" size={16} color={theme.colors.primary} />
+            <Icon name="cart-outline" size={18} color={theme.colors.primary} />
             <Text
               style={[styles.actionBtnText, { color: theme.colors.primary }]}
             >
               New Order
             </Text>
           </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.actionButton,
-              {
-                borderColor: theme.colors.primary,
-                backgroundColor: theme.colors.primary + '0D',
-              },
-            ]}
-            onPress={() =>
-              navigation.navigate('SalesPayment', { customer: item })
-            }
-          >
-            <Icon name="cash" size={16} color={theme.colors.primary} />
-            <Text
-              style={[styles.actionBtnText, { color: theme.colors.primary }]}
-            >
-              Payment
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.actionButton,
-              {
-                borderColor: theme.colors.primary,
-                backgroundColor: theme.colors.primary + '0D',
-              },
-            ]}
-            onPress={handleSharePDF}
-            disabled={isReportLoading}
-          >
-            {isReportLoading ? (
-              <ActivityIndicator size="small" color={theme.colors.primary} />
-            ) : (
-              <Icon
-                name="share-social"
-                size={16}
-                color={theme.colors.primary}
-              />
-            )}
-            <Text
-              style={[styles.actionBtnText, { color: theme.colors.primary }]}
-            >
-              Outstanding
-            </Text>
-          </TouchableOpacity>
         </View>
       </View>
-
-      <CustomAlertModal
-        visible={modalConfig.visible}
-        title={modalConfig.title}
-        message={modalConfig.message}
-        onClose={() => setModalConfig({ ...modalConfig, visible: false })}
-      />
 
       {/* Footer */}
       <View style={styles.footer}>
@@ -242,11 +142,26 @@ const CustomerCard = ({ item, theme }) => {
   );
 };
 
-const SalesGenerateOrderScreen = () => {
+const SalesGenerateOrderScreen = ({ navigation }) => {
   const { theme } = useTheme();
   const user = useSelector(selectCurrentUser);
   const [searchQuery, setSearchQuery] = React.useState('');
   const styles = getCardStyles(theme);
+
+  // Set Top Header Right '+' Button to Add Customer
+  useLayoutEffect(() => {
+    navigation.setOptions({
+      title: 'New Order',
+      headerRight: () => (
+        <TouchableOpacity
+          style={{ paddingRight: 8, flexDirection: 'row', alignItems: 'center' }}
+          onPress={() => navigation.navigate('SalesAddCustomer')}
+        >
+          <Icon name="add-circle" size={26} color="#FFFFFF" />
+        </TouchableOpacity>
+      ),
+    });
+  }, [navigation]);
 
   const { data, isLoading, isFetching, refetch, error } =
     useGetDebtorsMasterQuery(
@@ -261,11 +176,9 @@ const SalesGenerateOrderScreen = () => {
     try {
       let dataArray = [];
 
-      // Handle string response
       let parsedData = data;
       if (typeof data === 'string') {
         try {
-          // Extract from first { or [ to the last } or ]
           const match = data.match(/(\{|\[)[\s\S]*(\}|\])/);
           if (match) {
             parsedData = JSON.parse(match[0]);
@@ -273,11 +186,10 @@ const SalesGenerateOrderScreen = () => {
             parsedData = JSON.parse(data);
           }
         } catch (e) {
-          console.log('JSON Parse Error:', e, 'Raw Data:', data);
+          console.log('JSON Parse Error:', e);
         }
       }
 
-      // Handle { status, data: [] } vs [...]
       if (parsedData && Array.isArray(parsedData.data)) {
         dataArray = parsedData.data;
       } else if (Array.isArray(parsedData)) {
@@ -344,7 +256,7 @@ const SalesGenerateOrderScreen = () => {
               <Icon name="search" size={20} color={theme.colors.textSecondary} />
               <TextInput
                 style={styles.searchInput}
-                placeholder="Search by Name or City..."
+                placeholder="Search Customer by Name or City..."
                 placeholderTextColor={theme.colors.textSecondary}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
@@ -359,7 +271,7 @@ const SalesGenerateOrderScreen = () => {
 
           <FlatList
             data={customerCards}
-            keyExtractor={(item, index) => item.debtor_no + '-' + index}
+            keyExtractor={(item, index) => (item.debtor_no || index) + '-' + index}
             renderItem={({ item }) => <CustomerCard item={item} theme={theme} />}
             contentContainerStyle={{ padding: 16, gap: 16 }}
             showsVerticalScrollIndicator={false}
@@ -374,12 +286,7 @@ const SalesGenerateOrderScreen = () => {
                     color: theme.colors.textSecondary,
                   }}
                 >
-                  {searchQuery ? 'No customers match your search.' : 
-                  (!user?.company_user_code || !user?.company_user_id
-                    ? 'Missing company_user_code or company_user_id for API.'
-                    : data
-                    ? 'No customers found.'
-                    : 'No customers found.')}
+                  {searchQuery ? 'No customers match your search.' : 'No customers found.'}
                 </Text>
               </View>
             }
@@ -468,26 +375,14 @@ const getCardStyles = theme =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      paddingVertical: 10,
+      paddingVertical: 12,
       paddingHorizontal: 12,
       borderRadius: 24,
-      borderWidth: 1,
-    },
-    btnNewOrder: {
-      borderColor: '#1f3d58',
-      backgroundColor: '#f8fafc',
-    },
-    btnPayment: {
-      borderColor: '#10b981',
-      backgroundColor: '#f0fdf4',
-    },
-    btnReturn: {
-      borderColor: '#ef4444',
-      backgroundColor: '#fef2f2',
+      borderWidth: 1.5,
     },
     actionBtnText: {
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: 14,
+      fontWeight: '700',
       marginLeft: 6,
     },
     footer: {
@@ -519,7 +414,6 @@ const getCardStyles = theme =>
       fontWeight: '600',
       color: '#ef4444',
     },
-    // Search Styles
     searchContainer: {
       padding: 16,
       backgroundColor: '#FFFFFF',
@@ -542,36 +436,6 @@ const getCardStyles = theme =>
       color: theme.colors.text,
       marginLeft: 8,
     },
-    criteriaContainer: {
-      flexDirection: 'row',
-      marginTop: 12,
-      gap: 8,
-    },
-    criteriaChip: {
-      paddingHorizontal: 16,
-      paddingVertical: 6,
-      borderRadius: 20,
-      backgroundColor: theme.colors.background,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
-    },
-    activeCriteriaChip: {
-      backgroundColor: theme.colors.primary,
-      borderColor: theme.colors.primary,
-    },
-    criteriaText: {
-      fontSize: 12,
-      fontWeight: '600',
-      color: theme.colors.textSecondary,
-    },
-    activeCriteriaText: {
-      color: '#FFFFFF',
-    },
   });
-
-const getStyles = (theme) => {
-  // Adding this to avoid reference error if getStyles is used elsewhere
-  return StyleSheet.create({});
-};
 
 export default SalesGenerateOrderScreen;

@@ -12,11 +12,18 @@ import {
 } from 'react-native';
 import { Dropdown } from 'react-native-element-dropdown';
 import Toast from 'react-native-toast-message';
+import { useSelector } from 'react-redux';
+import NetInfo from '@react-native-community/netinfo';
 import { useTheme } from '@config/useTheme';
+import { selectCurrentUser } from '@store/slices/authSlice';
+import syncManager from '../../services/OfflineSyncManager';
+import { useAddHospitalMutation } from '@api/baseApi';
 
 const SalesAddCustomerScreen = ({ navigation, route }) => {
   const { theme } = useTheme();
-  
+  const currentUser = useSelector(selectCurrentUser);
+  const [addHospital] = useAddHospitalMutation();
+
   const [CustomerName, setCustomerName] = useState('');
   const [TradeName, setTradeName] = useState('');
   const [ContactNo, setContactNo] = useState('');
@@ -29,7 +36,7 @@ const SalesAddCustomerScreen = ({ navigation, route }) => {
   const [POCContact, setPOCContact] = useState('');
   const [POCEmail, setPOCEmail] = useState('');
 
-  // Dropdown states with dummy data as requested (No API calls)
+  // Dropdown states
   const [taxOptions, setTaxOptions] = useState([
     { label: 'Exempt', value: 1 },
     { label: 'Standard Rate (17%)', value: 2 },
@@ -42,8 +49,15 @@ const SalesAddCustomerScreen = ({ navigation, route }) => {
   ]);
   const [taxValue, setTaxValue] = useState(null);
   const [salesmanValue, setSalesmanValue] = useState(null);
-  
-  const [loading, setLoading] = useState(false);
+
+  // Pre-select current logged in salesman if available
+  useEffect(() => {
+    if (currentUser?.id || currentUser?.company_user_id || currentUser?.user_id) {
+      const currentSalesmanId = currentUser.id || currentUser.company_user_id || currentUser.user_id;
+      setSalesmanValue(currentSalesmanId);
+    }
+  }, [currentUser]);
+
   const [submitting, setSubmitting] = useState(false);
 
   const provinceOptions = [
@@ -122,20 +136,75 @@ const SalesAddCustomerScreen = ({ navigation, route }) => {
     if (!validate()) return;
 
     setSubmitting(true);
-    // Simulate API delay
-    setTimeout(() => {
-      setSubmitting(false);
-      Toast.show({
-        type: 'success',
-        text1: 'Customer added successfully',
-      });
+
+    const salesmanId = salesmanValue || currentUser?.id || currentUser?.company_user_id || 'UNKNOWN_SALESMAN';
+    const salesmanName = currentUser?.name || currentUser?.user_id || 'Salesman';
+    const tempId = `CUST_TEMP_${Date.now()}_${salesmanId}`;
+
+    const payload = {
+      user_id: salesmanId,
+      salesman_id: salesmanId,
+      name: TradeName.trim(),
+      TradeName: TradeName.trim(),
+      CustomerName: CustomerName.trim(),
+      address: Address.trim(),
+      city: Province ? String(Province) : '',
+      cust_type: String(taxValue),
+      beds: '0',
+      payment_terms: '0',
+      segment: '1',
+      cell_no: ContactNo,
+      ntn: NTN,
+      cnic: CNIC,
+      poc_name: POCName,
+      poc_contact: POCContact,
+      poc_email: POCEmail,
+      company: 'CRM',
+      temp_id: tempId,
+    };
+
+    try {
+      const netState = await NetInfo.fetch();
+
+      if (netState.isConnected && netState.isInternetReachable !== false) {
+        // Online Submission
+        try {
+          const res = await addHospital(payload).unwrap();
+          Toast.show({
+            type: 'success',
+            text1: 'Customer Added Successfully',
+          });
+        } catch (apiErr) {
+          console.log('[SalesAddCustomer] Online API failed, adding to offline queue...', apiErr);
+          await syncManager.addToQueue('ADD_CUSTOMER', 'portal/hospital_post.php', payload, {
+            salesman_id: salesmanId,
+            salesman_name: salesmanName,
+          });
+        }
+      } else {
+        // Offline Submission
+        console.log('[SalesAddCustomer] Device is offline. Queueing customer addition...');
+        await syncManager.addToQueue('ADD_CUSTOMER', 'portal/hospital_post.php', payload, {
+          salesman_id: salesmanId,
+          salesman_name: salesmanName,
+        });
+      }
 
       if (route.params?.onSuccess) {
         route.params.onSuccess();
       }
 
       navigation.goBack();
-    }, 1500);
+    } catch (err) {
+      console.error('Error submitting customer:', err);
+      Toast.show({
+        type: 'error',
+        text1: 'Submission Failed',
+        text2: 'Could not process customer addition.',
+      });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const renderInputAnimated = (

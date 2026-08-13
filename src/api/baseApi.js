@@ -256,78 +256,6 @@ export const baseApi = createApi({
         return response;
       },
     }),
-    getHospitalContacts: builder.mutation({
-      query: body => {
-        const formData = new FormData();
-        formData.append('company', 'CRM');
-        formData.append('hospital_id', body.hospital_id);
-        formData.append('user_id', body.user_id);
-
-        return {
-          url: 'dropdown/hospital_contacts.php',
-          method: 'POST',
-          body: formData,
-          headers: {
-            'Content-Type': 'multipart/form-data',
-          },
-        };
-      },
-    }),
-    getDailyWorkingPlan: builder.mutation({
-      query: body => {
-        const formData = new FormData();
-        formData.append('company', 'CRM');
-        formData.append('user_id', body.user_id);
-        formData.append('date', body.date);
-
-        return {
-          url: 'portal/get_daily_working_plan.php',
-          method: 'POST',
-          body: formData,
-          headers: {
-            'Content-Type': 'multipart/form-data',
-          },
-        };
-      },
-    }),
-    addDailyWorkingPlan: builder.mutation({
-      query: body => {
-        const formData = new FormData();
-        formData.append('company', 'CRM');
-        formData.append('id', body.id || '0');
-        formData.append('user_id', body.user_id);
-        formData.append('activity_date', body.activity_date);
-        formData.append('category', body.category);
-        formData.append('activity', body.activity);
-        formData.append('hospital_name', body.hospital_name);
-        formData.append('contact_person', body.contact_person);
-        formData.append(
-          'progress_status',
-          body.progress_status !== undefined ? body.progress_status : '0',
-        );
-        formData.append('created_by', body.created_by);
-        formData.append('evening_remarks', body.evening_remarks || '');
-        formData.append('longitude', body.longitude || '');
-        formData.append('latitude', body.latitude || '');
-        formData.append('current_location', body.location_name || '');
-        formData.append('ActivityTime', body.ActivityTime || '');
-        if (body.code) {
-          formData.append('code', body.code);
-        }
-        if (body.product_category) {
-          formData.append('product_category', body.product_category);
-        }
-
-        return {
-          url: 'portal/daily_working_plan.php',
-          method: 'POST',
-          body: formData,
-          headers: {
-            'Content-Type': 'multipart/form-data',
-          },
-        };
-      },
-    }),
     getSalesProgressStatus: builder.mutation({
       query: body => {
         const formData = new FormData();
@@ -336,38 +264,6 @@ export const baseApi = createApi({
 
         return {
           url: 'dropdown/sales_activity_progress_status.php',
-          method: 'POST',
-          body: formData,
-          headers: {
-            'Content-Type': 'multipart/form-data',
-          },
-        };
-      },
-    }),
-    getCustBranchDropdown: builder.mutation({
-      query: body => {
-        const formData = new FormData();
-        formData.append('company', body.company);
-        formData.append('person_id', body.person_id);
-
-        return {
-          url: 'dropdown/cust_branch.php',
-          method: 'POST',
-          body: formData,
-          headers: {
-            'Content-Type': 'multipart/form-data',
-          },
-        };
-      },
-    }),
-    deleteDailyWorkingPlan: builder.mutation({
-      query: body => {
-        const formData = new FormData();
-        formData.append('company', 'CRM');
-        formData.append('id', body.id);
-
-        return {
-          url: 'portal/delete_daily_working_plan.php',
           method: 'POST',
           body: formData,
           headers: {
@@ -491,43 +387,7 @@ export const baseApi = createApi({
         };
       },
     }),
-    addHospitalContact: builder.mutation({
-      query: body => {
-        const formData = new FormData();
-        formData.append('company', 'CRM');
-        formData.append('user_id', body.user_id);
-        formData.append('title', body.title);
-        formData.append('person_name', body.person_name);
-        formData.append('city', body.city);
-        formData.append('personal_email', body.personal_email);
-        formData.append('cell_no', body.cell_no);
-        formData.append('hospital', body.hospital);
-        formData.append('community', body.community !== undefined ? body.community : '');
-        formData.append('administrative_role', body.administrative_role !== undefined ? body.administrative_role : '');
 
-        if (body.profile_pic_name) {
-          formData.append('profile_pic_name', {
-            uri: body.profile_pic_name.uri,
-            type: body.profile_pic_name.type || 'image/jpeg',
-            name: body.profile_pic_name.fileName || 'profile.jpg',
-          });
-        }
-        if (body.business_card_name) {
-          formData.append('business_card_name', {
-            uri: body.business_card_name.uri,
-            type: body.business_card_name.type || 'image/jpeg',
-            name: body.business_card_name.fileName || 'business_card.jpg',
-          });
-        }
-
-        return {
-          url: 'portal/hospital_contact_post.php',
-          method: 'POST',
-          body: formData,
-          headers: { 'Content-Type': 'multipart/form-data' },
-        };
-      },
-    }),
     getStockMasterMainDropdown: builder.mutation({
       query: body => {
         const formData = new FormData();
@@ -698,12 +558,8 @@ export const {
   useGetSalesCategoryMutation,
   useGetSalesActivityMutation,
   useGetHospitalMutation,
-  useGetHospitalContactsMutation,
-  useGetDailyWorkingPlanMutation,
-  useAddDailyWorkingPlanMutation,
   useGetSalesProgressStatusMutation,
   useGetCustBranchDropdownMutation,
-  useDeleteDailyWorkingPlanMutation,
   useToggleErpStatusMutation,
   useGetBankNamesMutation,
   useGetShippersMutation,
@@ -712,7 +568,6 @@ export const {
   useGetTitleDropdownMutation,
   useGetCommunityDropdownMutation,
   useGetAdministrativeRoleDropdownMutation,
-  useAddHospitalContactMutation,
   useGetStockMasterMainDropdownMutation,
   useGetDepartmentDropdownMutation,
   useGetProductPlanCategoryDropdownMutation,

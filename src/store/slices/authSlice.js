@@ -70,3 +70,4 @@ export default authSlice.reducer;
 export const selectCurrentUser = state => state.auth.user;
 export const selectIsAuthenticated = state => state.auth.isAuthenticated;
 export const selectAuthLoading = state => state.auth.isLoading;
+export const selectUserRole = state => state.auth.user?.role || state.auth.user?.user_type;

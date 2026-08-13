@@ -16,6 +16,7 @@ import { useSelector } from 'react-redux';
 import NetInfo from '@react-native-community/netinfo';
 import { useTheme } from '@config/useTheme';
 import { selectCurrentUser } from '@store/slices/authSlice';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import syncManager from '../../services/OfflineSyncManager';
 import {
   useGetSalesGroupsDropdownMutation,
@@ -36,13 +37,8 @@ const SalesAddCustomerScreen = ({ navigation, route }) => {
   const [address, setAddress] = useState('');
   const [customerTypeId, setCustomerTypeId] = useState(null);
 
-  // Dropdown options loaded from API (with fallback default options)
-  const [salesGroupsOptions, setSalesGroupsOptions] = useState([
-    { label: 'GT', value: '1' },
-    { label: 'Key Accounts', value: '2' },
-    { label: 'Retail', value: '3' },
-    { label: 'Wholesale', value: '4' },
-  ]);
+  // Dropdown options loaded dynamically from API or AsyncStorage
+  const [salesGroupsOptions, setSalesGroupsOptions] = useState([]);
   const [submitting, setSubmitting] = useState(false);
 
   // Fetch Sales Groups Dropdown on mount
@@ -51,6 +47,20 @@ const SalesAddCustomerScreen = ({ navigation, route }) => {
   }, []);
 
   const fetchSalesGroups = async () => {
+    // 1. Load cached sales groups for instant offline rendering
+    try {
+      const cached = await AsyncStorage.getItem('@kks_offline_sales_groups_cache');
+      if (cached) {
+        const cachedList = JSON.parse(cached);
+        if (Array.isArray(cachedList) && cachedList.length > 0) {
+          setSalesGroupsOptions(cachedList);
+        }
+      }
+    } catch (e) {
+      console.log('[SalesAddCustomer] Cache Load Error:', e);
+    }
+
+    // 2. Fetch online
     try {
       const res = await getSalesGroups({ company: 'KDN' }).unwrap();
       let parsed = res;
@@ -89,10 +99,14 @@ const SalesAddCustomerScreen = ({ navigation, route }) => {
           value: String(item.id),
         }));
         setSalesGroupsOptions(list);
+        await AsyncStorage.setItem(
+          '@kks_offline_sales_groups_cache',
+          JSON.stringify(list),
+        );
       }
     } catch (err) {
       console.log(
-        '[SalesAddCustomer] Error fetching sales groups dropdown:',
+        '[SalesAddCustomer] Error fetching sales groups dropdown (offline mode active):',
         err,
       );
     }

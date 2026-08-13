@@ -81,18 +81,19 @@ const SalesOrderStatusScreen = () => {
   };
 
   const fetchOrders = async () => {
-    // 1. Load cached orders from AsyncStorage for instant rendering
+    let cachedOrders = [];
     try {
       const cached = await AsyncStorage.getItem('@kks_offline_order_status');
       if (cached) {
-        setOrders(JSON.parse(cached));
+        cachedOrders = JSON.parse(cached);
+        setOrders(cachedOrders);
       }
     } catch (e) {}
 
-    // 2. Check for offline queued orders in syncManager
-    const queuedOrders = syncManager
-      .getQueue()
-      .filter(q => q.actionType === 'CREATE_ORDER')
+    // 2. Check for pending offline queued orders in syncManager
+    const rawQueue = await syncManager.getQueue();
+    const queuedOrders = (Array.isArray(rawQueue) ? rawQueue : [])
+      .filter(q => q.actionType === 'CREATE_ORDER' && q.status === 'pending')
       .map(item => ({
         trans_no: 'OFFLINE-' + (item.timestamp || Date.now()),
         reference: 'Pending Offline Sync',
@@ -101,6 +102,7 @@ const SalesOrderStatusScreen = () => {
         total: item.payload?.total || '0',
         status: 'Offline Pending',
         isOfflinePending: true,
+        temp_id: item.temp_id || item.id,
       }));
 
     try {
@@ -111,7 +113,12 @@ const SalesOrderStatusScreen = () => {
 
       if (response && String(response.status) === 'true') {
         const fetchedOrders = response.data || [];
-        const mergedOrders = [...queuedOrders, ...fetchedOrders];
+        
+        const filteredQueued = queuedOrders.filter(
+          q => !fetchedOrders.some(o => o.reference === q.reference || o.trans_no === q.trans_no)
+        );
+
+        const mergedOrders = [...filteredQueued, ...fetchedOrders];
         setOrders(mergedOrders);
         await AsyncStorage.setItem(
           '@kks_offline_order_status',
@@ -161,38 +168,19 @@ const SalesOrderStatusScreen = () => {
     }
   };
 
-  // Derived stats
-  const totalOrders = orders.length;
-  const readyCount = orders.filter(
-    o => o.status === 'Ready For Dispatched',
-  ).length;
-  const awaitedCount = orders.filter(
-    o => o.status === 'Awaited Payment',
-  ).length;
-  const unapprovedCount = orders.filter(
-    o =>
-      o.status === 'Un Approved' ||
-      o.status === 'Unapproved' ||
-      o.status === 'UnApproved',
-  ).length;
-
   const filteredOrders = useMemo(() => {
+    const query = searchQuery.toLowerCase().trim();
+    if (!query) return orders;
     return orders.filter(order => {
-      // Filter by search query
-      const query = searchQuery.toLowerCase();
-      const matchesSearch =
+      return (
         (order.customer || '').toLowerCase().includes(query) ||
         (order.reference || '').toLowerCase().includes(query) ||
         (order.po_no || '').toLowerCase().includes(query) ||
-        (order.order_no || '').toLowerCase().includes(query);
-
-      // Filter by status
-      const matchesStatus =
-        statusFilter === 'ALL' || order.status === statusFilter;
-
-      return matchesSearch && matchesStatus;
+        (order.order_no || '').toLowerCase().includes(query) ||
+        (order.trans_no || '').toLowerCase().includes(query)
+      );
     });
-  }, [searchQuery, statusFilter, orders]);
+  }, [searchQuery, orders]);
 
   const renderFilterButton = (title, count, icon, color, filterType) => {
     const isActive = statusFilter === filterType;
@@ -463,61 +451,6 @@ const SalesOrderStatusScreen = () => {
             onChangeText={setSearchQuery}
           />
         </View>
-
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterRow}
-        >
-          {renderFilterButton(
-            'TOTAL ORDERS',
-            totalOrders,
-            'bar-chart',
-            theme.colors.primary,
-            'ALL',
-          )}
-          {renderFilterButton(
-            'Ready For Dispatched',
-            readyCount,
-            'checkmark-done-circle',
-            theme.colors.success,
-            'Ready For Dispatched',
-          )}
-          {renderFilterButton(
-            'Awaited Payment',
-            awaitedCount,
-            'hourglass-outline',
-            theme.colors.warning,
-            'Awaited Payment',
-          )}
-          {renderFilterButton(
-            'Un Approved',
-            unapprovedCount,
-            'warning',
-            theme.colors.error,
-            'Un Approved',
-          )}
-
-          <TouchableOpacity
-            style={[styles.filterButton, { justifyContent: 'center' }]}
-            onPress={() => {
-              setStatusFilter('ALL');
-              setSearchQuery('');
-            }}
-          >
-            <Icon
-              name="close-circle"
-              size={16}
-              color={theme.colors.textSecondary}
-              style={{ marginRight: 4 }}
-            />
-            <Text
-              style={{ color: theme.colors.textSecondary, fontWeight: '700' }}
-            >
-              Clear Filter
-            </Text>
-          </TouchableOpacity>
-        </ScrollView>
       </View>
 
       {isLoading && orders.length === 0 ? (

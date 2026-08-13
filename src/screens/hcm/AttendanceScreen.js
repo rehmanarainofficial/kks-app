@@ -85,7 +85,8 @@ const AttendanceScreen = () => {
     } catch (e) {}
 
     // 2. Check queued offline attendance items
-    const queuedAtt = syncManager.getQueue().filter(q => q.actionType === 'MARK_ATTENDANCE');
+    const rawQueue = await syncManager.getQueue();
+    const queuedAtt = (Array.isArray(rawQueue) ? rawQueue : []).filter(q => q.actionType === 'MARK_ATTENDANCE');
     const queuedItems = queuedAtt.map(q => ({
       ActivityDate: q.payload.ActivityDate,
       ActivityTime: q.payload.ActivityTime,

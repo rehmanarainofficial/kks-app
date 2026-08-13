@@ -116,7 +116,9 @@ class OfflineSyncManager {
   async getQueue() {
     try {
       const queueStr = await AsyncStorage.getItem(QUEUE_STORAGE_KEY);
-      return queueStr ? JSON.parse(queueStr) : [];
+      if (!queueStr) return [];
+      const parsed = JSON.parse(queueStr);
+      return Array.isArray(parsed) ? parsed : [];
     } catch (err) {
       console.error('[OfflineSyncManager] Error fetching queue:', err);
       return [];

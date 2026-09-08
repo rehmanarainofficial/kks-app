@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -12,7 +12,7 @@ import {
   TextInput,
   ActivityIndicator,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { useTheme } from '@config/useTheme';
 import { useSelector } from 'react-redux';
@@ -21,6 +21,7 @@ import {
   useGetViewDataMutation,
 } from '@api/portalApi';
 import { selectCurrentUser } from '@store/slices/authSlice';
+import { selectLastSyncTime } from '@store/slices/syncSlice';
 import { generateAndShareOrderChallanPDF } from '../../utils/PDFOrderChallanService';
 import { CustomAlertModal } from '@components/common';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -42,12 +43,22 @@ const SalesOrderStatusScreen = () => {
 
   const { company } = useSelector(state => state.auth);
   const user = useSelector(selectCurrentUser);
+  const lastSyncTime = useSelector(selectLastSyncTime);
 
   const [getOrderStatusListing, { isLoading }] =
     useGetOrderStatusListingMutation();
   const [getViewData, { isLoading: isViewLoading }] = useGetViewDataMutation();
 
   const handleViewDetail = async order => {
+    if (order.isOfflinePending) {
+      setModalConfig({
+        visible: true,
+        title: 'Offline Order',
+        message: 'This order is saved locally and will sync automatically once you are connected to the internet.',
+      });
+      return;
+    }
+
     console.log('Clicked Order Info:', order);
     try {
       const res = await getViewData({
@@ -81,23 +92,29 @@ const SalesOrderStatusScreen = () => {
   };
 
   const fetchOrders = async () => {
-    let cachedOrders = [];
+    // 1. Load cached server orders from storage (ignoring stale offline pending items)
+    let cachedServerOrders = [];
     try {
       const cached = await AsyncStorage.getItem('@kks_offline_order_status');
       if (cached) {
-        cachedOrders = JSON.parse(cached);
-        setOrders(cachedOrders);
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) {
+          cachedServerOrders = parsed.filter(o => !o.isOfflinePending);
+        }
       }
-    } catch (e) {}
+    } catch (e) {
+      console.log('Error reading @kks_offline_order_status:', e);
+    }
 
-    // 2. Check for pending offline queued orders in syncManager
+    // 2. Load active pending offline orders directly from syncManager queue
     const rawQueue = await syncManager.getQueue();
     const queuedOrders = (Array.isArray(rawQueue) ? rawQueue : [])
-      .filter(q => q.actionType === 'CREATE_ORDER' && q.status === 'pending')
+      .filter(q => q.actionType === 'CREATE_ORDER' && (q.status === 'pending' || q.status === 'failed'))
       .map(item => ({
-        trans_no: 'OFFLINE-' + (item.timestamp || Date.now()),
+        trans_no: item.temp_id || `OFFLINE-${item.id}`,
+        order_no: item.temp_id || `OFFLINE-${item.id}`,
         reference: 'Pending Offline Sync',
-        customer: item.payload?.person_id || 'Offline Customer Order',
+        customer: item.payload?.customer_name || item.payload?.person_id || 'Offline Customer Order',
         ord_date: item.payload?.ord_date || new Date().toISOString().split('T')[0],
         total: item.payload?.total || '0',
         status: 'Offline Pending',
@@ -105,42 +122,61 @@ const SalesOrderStatusScreen = () => {
         temp_id: item.temp_id || item.id,
       }));
 
+    // Set immediate state for seamless offline viewing
+    setOrders([...queuedOrders, ...cachedServerOrders]);
+
+    // 3. Fetch fresh online orders from backend if connected
     try {
       const response = await getOrderStatusListing({
         company: user?.company_user_code || 'KDN',
         user_id: user?.id || '',
       }).unwrap();
 
-      if (response && String(response.status) === 'true') {
-        const fetchedOrders = response.data || [];
-        
-        const filteredQueued = queuedOrders.filter(
-          q => !fetchedOrders.some(o => o.reference === q.reference || o.trans_no === q.trans_no)
-        );
+      let parsedResponse = response;
+      if (typeof response === 'string') {
+        try {
+          const match = response.match(/(\{|\[)[\s\S]*(\}|\])/);
+          parsedResponse = match ? JSON.parse(match[0]) : JSON.parse(response);
+        } catch (e) {}
+      }
 
-        const mergedOrders = [...filteredQueued, ...fetchedOrders];
-        setOrders(mergedOrders);
+      if (parsedResponse && String(parsedResponse.status) === 'true') {
+        const fetchedOrders = Array.isArray(parsedResponse.data) ? parsedResponse.data : [];
+        
+        // Cache ONLY clean server orders (NEVER persist offline pending items into server cache)
         await AsyncStorage.setItem(
           '@kks_offline_order_status',
-          JSON.stringify(mergedOrders),
+          JSON.stringify(fetchedOrders),
         );
-      } else if (queuedOrders.length > 0) {
-        setOrders(queuedOrders);
+
+        // Re-read queue in case sync finished during fetch
+        const latestQueue = await syncManager.getQueue();
+        const latestQueuedOrders = (Array.isArray(latestQueue) ? latestQueue : [])
+          .filter(q => q.actionType === 'CREATE_ORDER' && (q.status === 'pending' || q.status === 'failed'))
+          .map(item => ({
+            trans_no: item.temp_id || `OFFLINE-${item.id}`,
+            order_no: item.temp_id || `OFFLINE-${item.id}`,
+            reference: 'Pending Offline Sync',
+            customer: item.payload?.customer_name || item.payload?.person_id || 'Offline Customer Order',
+            ord_date: item.payload?.ord_date || new Date().toISOString().split('T')[0],
+            total: item.payload?.total || '0',
+            status: 'Offline Pending',
+            isOfflinePending: true,
+            temp_id: item.temp_id || item.id,
+          }));
+
+        setOrders([...latestQueuedOrders, ...fetchedOrders]);
       }
     } catch (error) {
-      console.log('Error fetching orders, using cached fallback:', error);
-      if (queuedOrders.length > 0) {
-        setOrders(prev => [
-          ...queuedOrders,
-          ...prev.filter(p => !p.isOfflinePending),
-        ]);
-      }
+      console.log('Error fetching online orders, remaining on cached + queued:', error);
     }
   };
 
-  useEffect(() => {
-    fetchOrders();
-  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      fetchOrders();
+    }, [user, lastSyncTime])
+  );
 
   const formatDate = dateString => {
     if (!dateString || dateString.includes('0000-00-00')) return '-';
@@ -346,7 +382,9 @@ const SalesOrderStatusScreen = () => {
                 styles.statusBadge,
                 {
                   backgroundColor:
-                    order.status === 'Ready For Dispatched'
+                    order.isOfflinePending || order.status === 'Offline Pending'
+                      ? '#fef3c7'
+                      : order.status === 'Ready For Dispatched'
                       ? '#dcfce7'
                       : order.status === 'Awaited Payment'
                       ? '#fef3c7'
@@ -360,7 +398,9 @@ const SalesOrderStatusScreen = () => {
                   styles.statusText,
                   {
                     color:
-                      order.status === 'Ready For Dispatched'
+                      order.isOfflinePending || order.status === 'Offline Pending'
+                        ? '#b45309'
+                        : order.status === 'Ready For Dispatched'
                         ? '#166534'
                         : order.status === 'Awaited Payment'
                         ? '#b45309'
@@ -368,7 +408,7 @@ const SalesOrderStatusScreen = () => {
                   },
                 ]}
               >
-                {order.status}
+                {order.isOfflinePending ? 'Offline Pending' : order.status}
               </Text>
             </View>
           </View>

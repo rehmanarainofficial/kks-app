@@ -186,6 +186,8 @@ const SalesAddCustomerScreen = ({ navigation, route }) => {
       debtor_no: currentUser?.debtor_no || '',
       portal_id: currentUser?.portal_id || '',
       salesman_code: currentUser?.salesman_code || '',
+      salesman_name: salesmanName,
+      salesman: currentUser?.salesman_code || '',
       report_to: currentUser?.report_to || '',
       ship_via: currentUser?.ship_via || '',
       designation: currentUser?.designation || '',
@@ -200,6 +202,10 @@ const SalesAddCustomerScreen = ({ navigation, route }) => {
       phone: contactNo.trim(),
       address: address.trim(),
       cust_type: String(customerTypeId || ''),
+      city: currentUser?.city || '',
+      outstanding: '0',
+      credit_limit: '0',
+      payment_terms: '0',
     };
 
     try {
@@ -209,6 +215,34 @@ const SalesAddCustomerScreen = ({ navigation, route }) => {
         // Online Submission
         try {
           await addDebtorsMaster(payload).unwrap();
+
+          // Immediately update local debtors cache so it appears without delay
+          try {
+            const storedStr = await AsyncStorage.getItem('@kks_offline_debtors_master');
+            const currentList = storedStr ? JSON.parse(storedStr) : [];
+            const newOnlineRecord = {
+              ...payload,
+              debtor_no: `CUST_${Date.now()}`,
+              id: `CUST_${Date.now()}`,
+              name: name.trim(),
+              TradeName: name.trim(),
+              ContactNo: contactNo.trim(),
+              phone: contactNo.trim(),
+              Address: address.trim(),
+              address: address.trim(),
+              outstanding: 0,
+              credit_limit: '0',
+              payment_terms: '0',
+              last_order: '—',
+              last_order_date: 'N/A',
+              days: 'N/A',
+            };
+            const updatedList = [newOnlineRecord, ...(Array.isArray(currentList) ? currentList : [])];
+            await AsyncStorage.setItem('@kks_offline_debtors_master', JSON.stringify(updatedList));
+          } catch (cacheErr) {
+            console.log('Error updating local debtors cache on online submit:', cacheErr);
+          }
+
           Toast.show({
             type: 'success',
             text1: 'Customer Added Successfully',

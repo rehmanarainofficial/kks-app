@@ -1,5 +1,5 @@
-import React, { useMemo, useLayoutEffect, useState, useEffect } from 'react';
-import { useNavigation } from '@react-navigation/native';
+import React, { useMemo, useLayoutEffect, useState, useEffect, useCallback } from 'react';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import {
   View,
   StyleSheet,
@@ -18,6 +18,7 @@ import { useTheme } from '@config/useTheme';
 import { useGetDebtorsMasterQuery } from '@api/portalApi';
 import { useSelector } from 'react-redux';
 import { selectCurrentUser } from '@store/slices/authSlice';
+import { selectLastSyncTime } from '@store/slices/syncSlice';
 import syncManager from '../../services/OfflineSyncManager';
 
 const CustomerCard = ({ item, theme }) => {
@@ -150,6 +151,7 @@ const CustomerCard = ({ item, theme }) => {
 const SalesGenerateOrderScreen = ({ navigation }) => {
   const { theme } = useTheme();
   const user = useSelector(selectCurrentUser);
+  const lastSyncTime = useSelector(selectLastSyncTime);
   const [searchQuery, setSearchQuery] = useState('');
   const [cachedCustomers, setCachedCustomers] = useState([]);
   const styles = getCardStyles(theme);
@@ -169,28 +171,7 @@ const SalesGenerateOrderScreen = ({ navigation }) => {
     });
   }, [navigation]);
 
-  // Load offline cached debtors master immediately on mount
-  useEffect(() => {
-    loadOfflineCache();
-  }, []);
-
-  const loadOfflineCache = async () => {
-    try {
-      const stored = await AsyncStorage.getItem('@kks_offline_debtors_master');
-      const offlinePending = await syncManager.getOfflineCustomers();
-      let list = stored ? JSON.parse(stored) : [];
-      if (offlinePending && offlinePending.length > 0) {
-        list = [...offlinePending, ...list];
-      }
-      if (list.length > 0) {
-        setCachedCustomers(list);
-      }
-    } catch (e) {
-      console.log('Error loading offline debtors master cache:', e);
-    }
-  };
-
-  const { data, isLoading, isFetching, refetch, error } =
+  const { data, isLoading, isFetching, isUninitialized, refetch, error } =
     useGetDebtorsMasterQuery(
       {
         company: user?.company_user_code || 'KDN',
@@ -198,6 +179,46 @@ const SalesGenerateOrderScreen = ({ navigation }) => {
       },
       { skip: !user },
     );
+
+  // Refresh cached and live debtors master whenever screen is focused or sync time changes
+  useFocusEffect(
+    useCallback(() => {
+      loadOfflineCache();
+      if (user && refetch && !isUninitialized) {
+        try {
+          refetch();
+        } catch (e) {
+          console.log('[SalesGenerateOrder] refetch query skipped:', e);
+        }
+      }
+    }, [user, lastSyncTime, refetch, isUninitialized])
+  );
+
+  const loadOfflineCache = async () => {
+    try {
+      const stored = await AsyncStorage.getItem('@kks_offline_debtors_master');
+      const offlinePending = await syncManager.getOfflineCustomers();
+      let list = stored ? JSON.parse(stored) : [];
+      if (!Array.isArray(list)) list = [];
+
+      // Avoid duplicate customers between offline pending and stored server cache
+      const uniquePending = (offlinePending || []).filter(
+        op =>
+          !list.some(
+            s =>
+              (s.name && op.name && s.name.trim().toLowerCase() === op.name.trim().toLowerCase()) ||
+              (s.debtor_no && (s.debtor_no === op.id || s.debtor_no === op.temp_id)),
+          ),
+      );
+
+      const combined = [...uniquePending, ...list];
+      if (combined.length > 0) {
+        setCachedCustomers(combined);
+      }
+    } catch (e) {
+      console.log('Error loading offline debtors master cache:', e);
+    }
+  };
 
   // Update local cache and state when fresh API data arrives
   useEffect(() => {
@@ -228,7 +249,15 @@ const SalesGenerateOrderScreen = ({ navigation }) => {
           JSON.stringify(dataArray),
         );
         const offlinePending = await syncManager.getOfflineCustomers();
-        const combined = [...offlinePending, ...dataArray];
+        const uniquePending = (offlinePending || []).filter(
+          op =>
+            !dataArray.some(
+              d =>
+                (d.name && op.name && d.name.trim().toLowerCase() === op.name.trim().toLowerCase()) ||
+                (d.debtor_no && (d.debtor_no === op.id || d.debtor_no === op.temp_id)),
+            ),
+        );
+        const combined = [...uniquePending, ...dataArray];
         setCachedCustomers(combined);
       }
     } catch (e) {

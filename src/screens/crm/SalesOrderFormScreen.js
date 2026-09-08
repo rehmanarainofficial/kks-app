@@ -200,7 +200,29 @@ const SalesOrderFormScreen = ({ navigation, route }) => {
 
     try {
       const customer = route.params?.customer || {};
-      console.log(customer);
+      console.log('Selected Customer for Order:', customer);
+
+      const isOfflineCustomer = !!customer.isOfflinePending;
+
+      const personId = isOfflineCustomer
+        ? ''
+        : String(
+            customer.debtor_no ||
+              customer.person_id ||
+              customer.customer_id ||
+              customer.id ||
+              '',
+          );
+
+      const customerContact = isOfflineCustomer
+        ? String(customer.phone || customer.ContactNo || customer.cell_no || '')
+        : '';
+
+      const customerName =
+        customer.name ||
+        customer.TradeName ||
+        customer.customer_name ||
+        'Customer';
 
       const purch_order_details = cart.map(item => ({
         item_code: item.item_code,
@@ -220,14 +242,16 @@ const SalesOrderFormScreen = ({ navigation, route }) => {
 
       const payload = {
         order_no: '0',
-        person_id: customer.person_id || customer.customer_id || '',
+        person_id: personId,
+        customer_contact: customerContact,
+        customer_name: customerName,
         trans_type: '30',
         ord_date: formatDate(new Date()),
-        loc_code: customer.loc_code || '',
+        loc_code: customer.loc_code || user?.loc_code || '',
         branch_code: customer.branch_code || '',
         total: String(finalGrandTotal),
         price_list: customer.price_list || '',
-        ship_via: customer.ship_via || '',
+        ship_via: customer.ship_via || user?.ship_via || '',
         memo: '',
         purch_order_details: JSON.stringify(purch_order_details),
         user_id: user?.id || '',
@@ -265,6 +289,25 @@ const SalesOrderFormScreen = ({ navigation, route }) => {
       console.log('==================================================');
 
       if (response && String(response.status) === 'true') {
+        try {
+          const cachedStr = await AsyncStorage.getItem('@kks_offline_order_status');
+          const currentOrders = cachedStr ? JSON.parse(cachedStr) : [];
+          const newConfirmedOrder = {
+            trans_no: response.trans_no || response.order_no || `SO-${Date.now()}`,
+            order_no: response.order_no || response.trans_no || `SO-${Date.now()}`,
+            reference: response.reference || `SO-${Date.now()}`,
+            customer: customerName,
+            ord_date: payload.ord_date,
+            total: payload.total,
+            status: 'Processing',
+            isOfflinePending: false,
+          };
+          const updatedOrders = [newConfirmedOrder, ...(Array.isArray(currentOrders) ? currentOrders.filter(o => !o.isOfflinePending) : [])];
+          await AsyncStorage.setItem('@kks_offline_order_status', JSON.stringify(updatedOrders));
+        } catch (cacheErr) {
+          console.log('Error updating offline order status cache on online order:', cacheErr);
+        }
+
         setCart([]);
         Toast.show({
           type: 'success',

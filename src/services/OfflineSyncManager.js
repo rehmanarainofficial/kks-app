@@ -79,7 +79,7 @@ class OfflineSyncManager {
           temp_id: tempId,
           salesman_id: salesmanInfo.salesman_id || payload.user_id || payload.created_by || '',
           salesman_name: salesmanInfo.salesman_name || '',
-          company: payload.company || 'KKS',
+          company: payload.company || '',
         },
         createdAt: new Date().toISOString(),
         retryCount: 0,
@@ -133,15 +133,32 @@ class OfflineSyncManager {
       const existingStr = await AsyncStorage.getItem(CUSTOMERS_CACHE_KEY);
       const existingList = existingStr ? JSON.parse(existingStr) : [];
       
+      const payload = queueItem.payload || {};
       const newRecord = {
+        ...payload,
         id: queueItem.temp_id,
         temp_id: queueItem.temp_id,
-        name: queueItem.payload.name || queueItem.payload.CustomerName || queueItem.payload.TradeName || 'Offline Customer',
-        TradeName: queueItem.payload.TradeName || queueItem.payload.name || '',
-        ContactNo: queueItem.payload.ContactNo || queueItem.payload.cell_no || '',
-        Address: queueItem.payload.Address || queueItem.payload.address || '',
-        salesman_id: queueItem.payload.salesman_id,
-        salesman_name: queueItem.payload.salesman_name,
+        debtor_no: queueItem.temp_id,
+        name: payload.name || payload.CustomerName || payload.TradeName || 'Offline Customer',
+        TradeName: payload.TradeName || payload.name || '',
+        ContactNo: payload.phone || payload.ContactNo || payload.cell_no || '',
+        phone: payload.phone || payload.ContactNo || payload.cell_no || '',
+        Address: payload.address || payload.Address || '',
+        address: payload.address || payload.Address || '',
+        city: payload.city || '',
+        cust_type: payload.cust_type || '',
+        outstanding: payload.outstanding || 0,
+        credit_limit: payload.credit_limit || '0',
+        payment_terms: payload.payment_terms || '0',
+        last_order: payload.last_order || '—',
+        last_order_date: payload.last_order_date || 'N/A',
+        days: payload.days || 'N/A',
+        salesman_id: payload.salesman_code || payload.salesman_id || '',
+        salesman_name: payload.salesman_name || '',
+        salesman: payload.salesman_code || payload.salesman_id || '',
+        loc_code: payload.loc_code || '',
+        ship_via: payload.ship_via || '',
+        dim_id: payload.dim_id || '',
         isOfflinePending: true,
         createdAt: queueItem.createdAt,
       };
@@ -154,12 +171,40 @@ class OfflineSyncManager {
   }
 
   /**
-   * Get locally cached offline customers
+   * Remove offline customer record from local cache once successfully synced
+   */
+  async removeOfflineCustomerRecord(tempId) {
+    try {
+      const customersStr = await AsyncStorage.getItem(CUSTOMERS_CACHE_KEY);
+      if (!customersStr) return;
+      const list = JSON.parse(customersStr);
+      const filtered = (Array.isArray(list) ? list : []).filter(c => c.temp_id !== tempId && c.id !== tempId);
+      await AsyncStorage.setItem(CUSTOMERS_CACHE_KEY, JSON.stringify(filtered));
+    } catch (err) {
+      console.error('[OfflineSyncManager] Error removing offline customer cache:', err);
+    }
+  }
+
+  /**
+   * Get locally cached offline customers that are still pending in queue
    */
   async getOfflineCustomers() {
     try {
       const customersStr = await AsyncStorage.getItem(CUSTOMERS_CACHE_KEY);
-      return customersStr ? JSON.parse(customersStr) : [];
+      if (!customersStr) return [];
+      const list = JSON.parse(customersStr);
+      if (!Array.isArray(list)) return [];
+
+      const queue = await this.getQueue();
+      const activePendingTempIds = new Set(
+        queue
+          .filter(q => q.status === 'pending' || q.status === 'failed')
+          .map(q => q.temp_id || q.id)
+      );
+
+      return list.filter(
+        c => c.isOfflinePending && (activePendingTempIds.has(c.temp_id) || activePendingTempIds.has(c.id))
+      );
     } catch (err) {
       console.error('[OfflineSyncManager] Error reading offline customers:', err);
       return [];
@@ -186,29 +231,42 @@ class OfflineSyncManager {
       return;
     }
 
+    // Always prioritize creating customers/hospitals first so MySQL database has the records before orders are sent
+    const getActionPriority = actionType => {
+      if (actionType === 'ADD_CUSTOMER' || actionType === 'ADD_HOSPITAL') return 1;
+      if (actionType === 'CREATE_ORDER') return 2;
+      return 3;
+    };
+
+    const sortedPendingItems = [...pendingItems].sort(
+      (a, b) => getActionPriority(a.actionType) - getActionPriority(b.actionType)
+    );
+
     this.isSyncing = true;
     if (this.store) {
       this.store.dispatch(setSyncingState(true));
     }
 
-    console.log(`[OfflineSyncManager] Syncing ${pendingItems.length} item(s)...`);
+    console.log(`[OfflineSyncManager] Syncing ${sortedPendingItems.length} item(s)...`);
 
     const updatedQueue = [...queue];
     let syncedCount = 0;
 
-    for (const item of pendingItems) {
+    for (const item of sortedPendingItems) {
       try {
         const success = await this.sendToServer(item);
         if (success) {
-          // Remove or mark as synced
+          // Remove from queue
           const index = updatedQueue.findIndex(i => i.id === item.id);
           if (index !== -1) {
             updatedQueue.splice(index, 1);
           }
           syncedCount++;
 
-          // Update local offline customer cache to mark as synced
-          await this.markOfflineCustomerSynced(item.temp_id);
+          // Clean up local offline customer cache so it doesn't duplicate
+          if (item.actionType === 'ADD_CUSTOMER' || item.actionType === 'ADD_HOSPITAL') {
+            await this.removeOfflineCustomerRecord(item.temp_id);
+          }
         } else {
           const index = updatedQueue.findIndex(i => i.id === item.id);
           if (index !== -1) {
@@ -254,24 +312,43 @@ class OfflineSyncManager {
       Object.keys(item.payload).forEach(key => {
         const val = item.payload[key];
         if (val !== undefined && val !== null) {
-          formData.append(key, val);
+          if (key === 'purch_order_details' || key === 'memo') {
+            const strVal = typeof val === 'string' ? val : JSON.stringify(val);
+            formData.append(key, strVal);
+          } else {
+            formData.append(key, String(val));
+          }
         }
       });
 
       console.log(`[OfflineSyncManager] Sending ${item.actionType} to ${url}`);
 
+      // Note: In React Native, do NOT manually set 'Content-Type': 'multipart/form-data'.
+      // Fetch will automatically generate the multipart boundary.
       const response = await fetch(url, {
         method: 'POST',
         body: formData,
-        headers: {
-          'Content-Type': 'multipart/form-data',
-        },
       });
 
-      const responseJson = await response.json();
-      console.log(`[OfflineSyncManager] Server response:`, responseJson);
+      const responseText = await response.text();
+      console.log(`[OfflineSyncManager] Server response:`, responseText);
 
-      if (responseJson.status === true || responseJson.status === 'true' || responseJson.success === true) {
+      let responseJson = null;
+      try {
+        const match = responseText.match(/(\{|\[)[\s\S]*(\}|\])/);
+        responseJson = match ? JSON.parse(match[0]) : JSON.parse(responseText);
+      } catch (e) {
+        console.log('[OfflineSyncManager] JSON parse fallback error:', e);
+      }
+
+      if (
+        responseJson &&
+        (responseJson.status === true ||
+          responseJson.status === 'true' ||
+          responseJson.success === true ||
+          responseJson.status_header === true ||
+          responseJson.status_header === 'true')
+      ) {
         return true;
       }
       return false;
@@ -285,15 +362,7 @@ class OfflineSyncManager {
    * Update offline customer status in local cache
    */
   async markOfflineCustomerSynced(tempId) {
-    try {
-      const customersStr = await AsyncStorage.getItem(CUSTOMERS_CACHE_KEY);
-      if (!customersStr) return;
-      let list = JSON.parse(customersStr);
-      list = list.map(c => (c.temp_id === tempId ? { ...c, isOfflinePending: false } : c));
-      await AsyncStorage.setItem(CUSTOMERS_CACHE_KEY, JSON.stringify(list));
-    } catch (err) {
-      console.error('[OfflineSyncManager] Error updating offline customer sync status:', err);
-    }
+    await this.removeOfflineCustomerRecord(tempId);
   }
 
   /**

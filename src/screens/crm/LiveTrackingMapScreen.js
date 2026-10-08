@@ -481,7 +481,6 @@ const STATIC_MAP_HTML = `
           '</div>';
 
         if (markersMap[empKey]) {
-          // Update LatLng and popup ONLY - NEVER change zoom or center on polling
           markersMap[empKey].setLatLng([lat, lon]);
           markersMap[empKey].setPopupContent(popupHtml);
         } else {
@@ -555,7 +554,6 @@ const STATIC_MAP_HTML = `
       var latDiff = Math.abs(northEast.lat - southWest.lat);
       var lngDiff = Math.abs(northEast.lng - southWest.lng);
 
-      // If pins are across different continents (e.g. US emulator vs Karachi), focus active pin
       if (latDiff > 20 || lngDiff > 20) {
         recenterSelected();
       } else {
@@ -572,7 +570,6 @@ const STATIC_MAP_HTML = `
       }
     }
 
-    // Direct command execution function
     window.runMapCommand = function(message) {
       if (!message) return;
       if (message.type === 'UPDATE_ALL_COORDS') {

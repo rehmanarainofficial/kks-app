@@ -9,6 +9,8 @@ import Geolocation from 'react-native-geolocation-service';
 import { useGetLiveTrackingMutation, useUpdateLiveTrackingMutation } from '@api/portalApi';
 import { getDistance } from 'geolib';
 
+import notifee, { AndroidImportance } from '@notifee/react-native';
+
 const requestLocationPermission = async () => {
   try {
     if (Platform.OS === 'ios') {
@@ -17,6 +19,18 @@ const requestLocationPermission = async () => {
     }
 
     if (Platform.OS === 'android') {
+      // 1. Request Notification Permission for Android 13+ (API 33+)
+      if (Platform.Version >= 33) {
+        try {
+          await PermissionsAndroid.request(
+            PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
+          );
+        } catch (notifErr) {
+          console.log('Notification permission request error:', notifErr);
+        }
+      }
+
+      // 2. Request Fine and Coarse location permissions
       const granted = await PermissionsAndroid.requestMultiple([
         PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
         PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
@@ -26,6 +40,7 @@ const requestLocationPermission = async () => {
         granted[PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION] ===
         PermissionsAndroid.RESULTS.GRANTED;
 
+      // 3. Request Background Location for Android 10+ (API 29+)
       if (fineGranted && Platform.Version >= 29) {
         try {
           await PermissionsAndroid.request(
@@ -82,14 +97,20 @@ const Stack = createNativeStackNavigator();
 
 const getAddressFromCoords = async (lat, lon) => {
   try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 2500);
+
     const response = await fetch(
       `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}`,
       {
         headers: {
           'User-Agent': 'Desolution-App/1.0',
         },
+        signal: controller.signal,
       },
     );
+    clearTimeout(timeoutId);
+
     const text = await response.text();
     if (text && text.trim().startsWith('{')) {
       const data = JSON.parse(text);
@@ -111,12 +132,15 @@ const AppNavigator = () => {
 
   // Background Live Location Posting Loop
   useEffect(() => {
-    let intervalId = null;
+    let watchId = null;
+    let fallbackIntervalId = null;
     let fetchSelfIntervalId = null;
     let selfId = null;
     let selfEmpCode = null;
     let lastCoords = null;
     let lastAddress = 'Unknown Location';
+    let isProcessing = false;
+    let lastPostTime = 0;
 
     if (!isAuthenticated || !user) {
       return;
@@ -129,7 +153,7 @@ const AppNavigator = () => {
     };
 
     const checkAndStartTracking = async () => {
-      if (intervalId) return;
+      if (watchId !== null || fallbackIntervalId !== null) return;
 
       const userEmpCode = user.emp_code || user.user_id || user.id || '';
       if (!userEmpCode) return;
@@ -170,11 +194,40 @@ const AppNavigator = () => {
 
       console.log('[Live Tracking Background Loop Started] Code:', selfEmpCode, 'ID:', selfId);
 
+      // Start Android Foreground Notification safely
+      if (Platform.OS === 'android') {
+        try {
+          await notifee.createChannel({
+            id: 'kks_live_tracking_channel',
+            name: 'KKS Live Tracking',
+            importance: AndroidImportance.LOW,
+          });
+
+          await notifee.displayNotification({
+            id: 'kks_live_tracking_notification',
+            title: 'KKS Live Tracking Active',
+            body: 'Real-time location is sharing in background',
+            android: {
+              channelId: 'kks_live_tracking_channel',
+              asForegroundService: true,
+              ongoing: true,
+              autoCancel: false,
+              color: '#0284c7',
+              pressAction: {
+                id: 'default',
+              },
+            },
+          });
+        } catch (notifErr) {
+          console.log('[Foreground Service Notification Error]', notifErr);
+        }
+      }
+
       const locationOptions = {
         enableHighAccuracy: true,
-        timeout: 15000,
-        maximumAge: 0,
-        distanceFilter: 0,
+        timeout: 10000,
+        maximumAge: 4000,
+        distanceFilter: 5,
         interval: 5000,
         fastestInterval: 3000,
         showsBackgroundLocationIndicator: true,
@@ -182,35 +235,44 @@ const AppNavigator = () => {
       };
 
       const postCurrentLocation = async (position) => {
-        const { latitude, longitude } = position.coords;
-        const now = new Date();
-        const dateStr = now.toISOString().split('T')[0];
-        const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+        if (!position || !position.coords) return;
+        const nowMs = Date.now();
 
-        let addressName = lastAddress;
-        let shouldFetchAddress = true;
-
-        if (lastCoords) {
-          try {
-            const distance = getDistance(
-              { latitude: lastCoords.latitude, longitude: lastCoords.longitude },
-              { latitude, longitude },
-            );
-            if (distance < 15 && lastAddress !== 'Unknown Location') {
-              shouldFetchAddress = false;
-            }
-          } catch (e) {
-            console.log('Error calculating distance:', e);
-          }
+        // Throttle to at most once every 4 seconds to prevent thread starvation
+        if (isProcessing || (nowMs - lastPostTime < 3500)) {
+          return;
         }
 
-        if (shouldFetchAddress) {
-          addressName = await getAddressFromCoords(latitude, longitude);
-          lastAddress = addressName;
-          lastCoords = { latitude, longitude };
-        }
+        isProcessing = true;
+        lastPostTime = nowMs;
 
         try {
+          const { latitude, longitude } = position.coords;
+          const now = new Date();
+          const dateStr = now.toISOString().split('T')[0];
+          const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+
+          let addressName = lastAddress;
+          let shouldFetchAddress = true;
+
+          if (lastCoords) {
+            try {
+              const distance = getDistance(
+                { latitude: lastCoords.latitude, longitude: lastCoords.longitude },
+                { latitude, longitude },
+              );
+              if (distance < 20 && lastAddress !== 'Unknown Location') {
+                shouldFetchAddress = false;
+              }
+            } catch (e) {}
+          }
+
+          if (shouldFetchAddress) {
+            addressName = await getAddressFromCoords(latitude, longitude);
+            lastAddress = addressName;
+            lastCoords = { latitude, longitude };
+          }
+
           const updateRes = await updateLiveTracking({
             id: selfId,
             EmployeeCode: selfEmpCode,
@@ -228,30 +290,34 @@ const AppNavigator = () => {
           }
         } catch (err) {
           console.log('[Live Tracking Background Update Error]', err);
+        } finally {
+          isProcessing = false;
         }
       };
 
       // Watch position continuously in background
       try {
-        Geolocation.watchPosition(
+        watchId = Geolocation.watchPosition(
           postCurrentLocation,
-          error => console.log('[Live Tracking Watch Error]', error),
+          error => {
+            console.log('[Live Tracking Watch Error]', error);
+          },
           locationOptions,
         );
       } catch (e) {
         console.log('[Live Tracking watchPosition Error]', e);
       }
 
-      // Backup interval every 5 seconds
-      intervalId = setInterval(() => {
-        Geolocation.getCurrentPosition(
-          postCurrentLocation,
-          error => {
-            console.log('[Live Tracking Background Geolocation Error]', error);
-          },
-          locationOptions,
-        );
-      }, 5000);
+      // Safe backup polling every 8 seconds
+      fallbackIntervalId = setInterval(() => {
+        if (!isProcessing) {
+          Geolocation.getCurrentPosition(
+            postCurrentLocation,
+            () => {},
+            { enableHighAccuracy: true, timeout: 6000, maximumAge: 4000 },
+          );
+        }
+      }, 8000);
     };
 
     // Check immediately, and then every 30 seconds until we find ourselves
@@ -262,8 +328,18 @@ const AppNavigator = () => {
       if (fetchSelfIntervalId) {
         clearInterval(fetchSelfIntervalId);
       }
-      if (intervalId) {
-        clearInterval(intervalId);
+      if (fallbackIntervalId) {
+        clearInterval(fallbackIntervalId);
+      }
+      if (watchId !== null) {
+        try {
+          Geolocation.clearWatch(watchId);
+        } catch (e) {}
+      }
+      if (Platform.OS === 'android') {
+        try {
+          notifee.stopForegroundService();
+        } catch (e) {}
       }
     };
   }, [isAuthenticated, user, getLiveTracking, updateLiveTracking]);

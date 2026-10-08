@@ -231,11 +231,12 @@ class OfflineSyncManager {
       return;
     }
 
-    // Always prioritize creating customers/hospitals first so MySQL database has the records before orders are sent
+    // Always prioritize creating customers/hospitals first, then attendance/tracking, then orders
     const getActionPriority = actionType => {
       if (actionType === 'ADD_CUSTOMER' || actionType === 'ADD_HOSPITAL') return 1;
-      if (actionType === 'CREATE_ORDER') return 2;
-      return 3;
+      if (actionType === 'UPDATE_LIVE_TRACKING' || actionType === 'MARK_ATTENDANCE') return 2;
+      if (actionType === 'CREATE_ORDER') return 3;
+      return 4;
     };
 
     const sortedPendingItems = [...pendingItems].sort(

@@ -8,14 +8,18 @@ import {
   ScrollView,
   ActivityIndicator,
   StyleSheet,
+  Platform,
+  PermissionsAndroid,
 } from 'react-native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import Modal from 'react-native-modal';
 import Toast from 'react-native-toast-message';
+import Geolocation from 'react-native-geolocation-service';
 import { useTheme } from '@config/useTheme';
 import { useSelector } from 'react-redux';
 import { useGetStockMasterDropdownMutation } from '@api/baseApi';
-import { usePostServicePurchSaleMutation } from '@api/portalApi';
+import { usePostServicePurchSaleMutation, useUpdateLiveTrackingMutation } from '@api/portalApi';
+import { usePostAttendanceMutation } from '@api/hcmApi';
 import { selectCurrentUser } from '@store/slices/authSlice';
 import NetInfo from '@react-native-community/netinfo';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -36,6 +40,8 @@ const SalesOrderFormScreen = ({ navigation, route }) => {
   const [getStockMaster, { isLoading: isProductsLoading }] =
     useGetStockMasterDropdownMutation();
   const [postOrder] = usePostServicePurchSaleMutation();
+  const [updateLiveTracking] = useUpdateLiveTrackingMutation();
+  const [postAttendance] = usePostAttendanceMutation();
   const [products, setProducts] = useState([]);
 
   useEffect(() => {
@@ -186,6 +192,56 @@ const SalesOrderFormScreen = ({ navigation, route }) => {
     Toast.show({ type: 'success', text1: 'Item removed from cart' });
   };
 
+  const requestLocationPermission = async () => {
+    try {
+      if (Platform.OS === 'ios') {
+        const auth = await Geolocation.requestAuthorization('whenInUse');
+        return auth === 'granted';
+      }
+      if (Platform.OS === 'android') {
+        const granted = await PermissionsAndroid.request(
+          PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+        );
+        return granted === PermissionsAndroid.RESULTS.GRANTED;
+      }
+    } catch (e) {
+      console.log('Location permission error on order form:', e);
+    }
+    return false;
+  };
+
+  const getCurrentLocation = () => {
+    return new Promise(resolve => {
+      Geolocation.getCurrentPosition(
+        position => {
+          resolve(position.coords);
+        },
+        error => {
+          console.log('Geolocation error on order form:', error);
+          resolve(null);
+        },
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 10000 },
+      );
+    });
+  };
+
+  const getAddressFromCoords = async (lat, lon) => {
+    try {
+      const response = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}`,
+        {
+          headers: {
+            'User-Agent': 'KKS-Sales-App',
+          },
+        },
+      );
+      const data = await response.json();
+      return data.display_name || '';
+    } catch (error) {
+      return '';
+    }
+  };
+
   const confirmOrder = async () => {
     if (cart.length === 0) {
       Toast.show({
@@ -265,17 +321,90 @@ const SalesOrderFormScreen = ({ navigation, route }) => {
       console.log('[CONFIRM ORDER PAYLOAD SENT TO SERVER]:', JSON.stringify(payload, null, 2));
       console.log('==================================================');
 
+      // Fetch Salesman location for Live Tracking & Attendance
+      let coords = null;
+      let locationAddress = customer.address || customer.Address || '';
+      try {
+        const hasPerm = await requestLocationPermission();
+        if (hasPerm) {
+          coords = await getCurrentLocation();
+          if (coords?.latitude && coords?.longitude) {
+            const resolvedAddr = await getAddressFromCoords(coords.latitude, coords.longitude);
+            if (resolvedAddr) {
+              locationAddress = resolvedAddr;
+            }
+          }
+        }
+      } catch (locErr) {
+        console.log('Location fetch error on confirm order:', locErr);
+      }
+
+      const latStr = coords?.latitude ? String(coords.latitude) : '';
+      const lonStr = coords?.longitude ? String(coords.longitude) : '';
+      const empCode = user?.emp_code || user?.salesman_code || user?.employee_id || '';
+      const currentDateStr = formatDate(new Date());
+      const now = new Date();
+      const hours = now.getHours();
+      const displayHours = hours === 0 ? '12' : String(hours).padStart(2, '0');
+      const minutes = String(now.getMinutes()).padStart(2, '0');
+      const seconds = String(now.getSeconds()).padStart(2, '0');
+      const currentTimeStr = `${displayHours}:${minutes}:${seconds}`;
+
+      const liveTrackingPayload = {
+        id: user?.id || user?.company_user_id || '0',
+        code: empCode,
+        emp_code: empCode,
+        EmployeeCode: empCode,
+        ActivityDate: currentDateStr,
+        ActivityTime: currentTimeStr,
+        current_location: locationAddress || `Sales Order for ${customerName}`,
+        latitude: latStr,
+        longitude: lonStr,
+        company: 'KKS',
+      };
+
+      const attendancePayload = {
+        code: empCode,
+        ActivityDate: currentDateStr,
+        ActivityTime: currentTimeStr,
+        current_location: locationAddress || `Sales Order for ${customerName}`,
+        latitude: latStr,
+        longitude: lonStr,
+        in_out: '1',
+        status1: '1',
+        id: '0',
+        company: 'KDN',
+      };
+
       const netState = await NetInfo.fetch();
       if (!netState.isConnected || netState.isInternetReachable === false) {
+        // Queue Order
         await syncManager.addToQueue(
           'CREATE_ORDER',
           'portal/post_service_purch_sale.php',
           payload,
         );
+
+        // Queue Live Tracking & Attendance
+        try {
+          await syncManager.addToQueue(
+            'UPDATE_LIVE_TRACKING',
+            'portal/update_live_tracking_post.php',
+            liveTrackingPayload,
+          );
+          await syncManager.addToQueue(
+            'MARK_ATTENDANCE',
+            'portal/user_attendance_post.php',
+            attendancePayload,
+          );
+        } catch (queueTrackingErr) {
+          console.log('Error queueing live tracking / attendance:', queueTrackingErr);
+        }
+
         Toast.show({
           type: 'success',
           text1: 'Order Saved Offline',
-          text2: 'Order queued to sync automatically when back online.',
+          text2: 'Order and location tracking queued to sync when back online.',
         });
         setCart([]);
         navigation.goBack();
@@ -283,6 +412,25 @@ const SalesOrderFormScreen = ({ navigation, route }) => {
       }
 
       const response = await postOrder(payload).unwrap();
+
+      // Trigger Live Tracking & Attendance APIs online
+      try {
+        updateLiveTracking(liveTrackingPayload)
+          .unwrap()
+          .then(res => console.log('[LiveTracking] Updated successfully on order:', res))
+          .catch(err => console.log('[LiveTracking] Update error on order:', err));
+      } catch (trackErr) {
+        console.log('Live tracking trigger error:', trackErr);
+      }
+
+      try {
+        postAttendance(attendancePayload)
+          .unwrap()
+          .then(res => console.log('[Attendance] Marked successfully on order:', res))
+          .catch(err => console.log('[Attendance] Mark error on order:', err));
+      } catch (attErr) {
+        console.log('Attendance trigger error:', attErr);
+      }
 
       console.log('==================================================');
       console.log('[CONFIRM ORDER SERVER RESPONSE]:', JSON.stringify(response, null, 2));
@@ -330,10 +478,26 @@ const SalesOrderFormScreen = ({ navigation, route }) => {
           'portal/post_service_purch_sale.php',
           payload,
         );
+
+        try {
+          await syncManager.addToQueue(
+            'UPDATE_LIVE_TRACKING',
+            'portal/update_live_tracking_post.php',
+            liveTrackingPayload,
+          );
+          await syncManager.addToQueue(
+            'MARK_ATTENDANCE',
+            'portal/user_attendance_post.php',
+            attendancePayload,
+          );
+        } catch (fallbackTrackingErr) {
+          console.log('Error queueing live tracking on fallback:', fallbackTrackingErr);
+        }
+
         Toast.show({
           type: 'info',
           text1: 'Order Saved Offline',
-          text2: 'Network request failed. Order queued for auto-sync.',
+          text2: 'Network request failed. Order and tracking queued for auto-sync.',
         });
         setCart([]);
         navigation.goBack();
